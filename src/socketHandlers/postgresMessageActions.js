@@ -153,10 +153,9 @@ function createPostgresMessageActions(io, db, channelMembers) {
             originalFiles.some((line, i) => line !== editedFiles[i])) {
           throw new Error(unavailable);
         }
-        const level = !user.isAdmin && saved.automod_enabled === 'true'
-          ? await permissions.getUserEffectiveLevel(user.id, channel.id)
-          : 0;
-        await checkText(tx, content, user, saved, { surface: 'edit', effectiveLevel: level, markdown: true });
+        const exempt = !user.isAdmin && saved.automod_enabled === 'true'
+          && await permissions.userHasPermission(user.id, 'skip_link_filter', channel.id);
+        await checkText(tx, content, user, saved, { surface: 'edit', exempt, markdown: true });
       }
 
       const updated = await updateMessageContent(tx, message.id, content);

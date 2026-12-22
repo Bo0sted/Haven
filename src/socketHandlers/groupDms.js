@@ -39,8 +39,8 @@ function registerGroupDms(socket, on, ctx) {
     const saved = yield require('./postgresPosting').postingSettings(tx);
     const account = { isAdmin: false, createdAt: socket.user.createdAt };
     if (!newAccountWaitMinutes(account, saved)) return null;
-    const effectiveLevel = yield require('./asyncPermissions')(tx).getUserEffectiveLevel(socket.user.id);
-    const minutes = newAccountWaitMinutes({ ...account, effectiveLevel }, saved);
+    const exempt = yield require('./asyncPermissions')(tx).userHasPermission(socket.user.id, 'skip_link_filter');
+    const minutes = newAccountWaitMinutes({ ...account, exempt }, saved);
     return minutes > 0 ? { minutes, message: createPostingWait.waitMessage(minutes) } : null;
   }
 

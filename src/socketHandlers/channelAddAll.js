@@ -93,7 +93,7 @@ module.exports = function register(socket, ctx) {
       ? db.prepare('SELECT * FROM channels WHERE code = ?').get(code)
       : reachableChannelByCode(ctx, socket.user, code);
     if (!channel || channel.is_dm) return null;
-    if (socket.user.isAdmin) return { channel, canAdd: true, canRemove: true, creator: true };
+    if (socket.user.isAdmin) return { channel, canAdd: true, canRemove: true, creator: false };
     const parent = channel.parent_channel_id
       ? db.prepare('SELECT created_by, is_private, code_visibility FROM channels WHERE id = ?').get(channel.parent_channel_id)
       : null;
@@ -117,8 +117,7 @@ module.exports = function register(socket, ctx) {
   // Whether this person may take that member out. target: { id, is_admin, is_guest }.
   function removable(a, target, myLevel) {
     if (!a.canRemove || target.id === socket.user.id) return false;
-    if (socket.user.isAdmin) return true;
-    if (target.is_admin || target.is_guest) return false;
+    if (target.is_admin || (target.is_guest && !socket.user.isAdmin)) return false;
     if (a.creator) return true;
     return getUserEffectiveLevel(target.id, a.channel.id) < myLevel;
   }
@@ -173,7 +172,7 @@ module.exports = function register(socket, ctx) {
         if (!roleIds.has(r.user_id)) roleIds.set(r.user_id, []);
         roleIds.get(r.user_id).push(r.role_id);
       }
-      const myLevel = socket.user.isAdmin ? Infinity : getUserEffectiveLevel(socket.user.id, channel.id);
+      const myLevel = getUserEffectiveLevel(socket.user.id, channel.id);
       const users = db.prepare(`
         SELECT id, username, display_name, is_guest, is_admin FROM users
         WHERE id NOT IN (SELECT user_id FROM bans) ORDER BY LOWER(COALESCE(display_name, username))
@@ -208,7 +207,7 @@ module.exports = function register(socket, ctx) {
       for (const ch of db.prepare('SELECT id, code, name, parent_channel_id FROM channels WHERE is_dm = 0 ORDER BY position, name').all()) {
         const a = access(ch.code);
         const inChannel = inIds.has(ch.id);
-        const myLevel = a && !socket.user.isAdmin ? getUserEffectiveLevel(socket.user.id, ch.id) : Infinity;
+        const myLevel = getUserEffectiveLevel(socket.user.id, ch.id);
         const canAdd = !!a && a.canAdd && !inChannel;
         const canRemove = !!a && inChannel && removable(a, target, myLevel);
         // Channels they are in are listed when this person can see them,
@@ -270,7 +269,7 @@ module.exports = function register(socket, ctx) {
     try {
       if (add.length) addedIds = addMembers(channel, add);
       if (remove.length) {
-        const myLevel = socket.user.isAdmin ? Infinity : getUserEffectiveLevel(socket.user.id, channel.id);
+        const myLevel = getUserEffectiveLevel(socket.user.id, channel.id);
         const member = db.prepare(`SELECT u.id, u.is_admin, u.is_guest FROM users u
           JOIN channel_members cm ON cm.user_id = u.id AND cm.channel_id = ? WHERE u.id = ?`);
         for (const id of remove) {

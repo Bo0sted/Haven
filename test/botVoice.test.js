@@ -22,7 +22,10 @@ const BOT_TOKEN = 'a'.repeat(64);
 function createDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE users (id INTEGER PRIMARY KEY, is_admin INTEGER DEFAULT 0);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0, is_guest INTEGER DEFAULT 0);
+    CREATE TABLE roles (id INTEGER PRIMARY KEY, scope TEXT);
+    CREATE TABLE role_permissions (role_id INTEGER, permission TEXT, allowed INTEGER DEFAULT 1);
+    CREATE TABLE user_role_perms (id INTEGER PRIMARY KEY, user_id INTEGER, role_id INTEGER, channel_id INTEGER, permission TEXT, allowed INTEGER);
     CREATE TABLE channels (
       id INTEGER PRIMARY KEY,
       code TEXT,
@@ -187,7 +190,7 @@ function createAdminHarness(db, user, io = null) {
     db,
     state: { channelUsers: new Map() },
     userHasPermission: () => true,
-    getUserEffectiveLevel: () => 0,
+    getUserEffectiveLevel: id => (id === 11 ? 100 : 1),
     getUserPermissions: () => [],
     getUserRoles: () => [],
     getUserHighestRole: () => null,
@@ -518,7 +521,7 @@ test('human voice snapshots preserve bot identity and listening state', t => {
     db,
     state,
     userHasPermission: () => true,
-    getUserEffectiveLevel: () => 0,
+    getUserEffectiveLevel: id => (id === 11 ? 100 : 1),
     getUserHighestRole: () => null,
     broadcastVoiceUsers() {},
     emitOnlineUsers() {},

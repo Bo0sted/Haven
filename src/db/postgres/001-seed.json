@@ -767,13 +767,38 @@
       "role_id": 4,
       "permission": "highlight_messages",
       "allowed": 1
+    },
+    {
+      "role_id": 1,
+      "permission": "skip_slow_mode",
+      "allowed": 1
+    },
+    {
+      "role_id": 1,
+      "permission": "skip_link_filter",
+      "allowed": 1
+    },
+    {
+      "role_id": 2,
+      "permission": "skip_slow_mode",
+      "allowed": 1
+    },
+    {
+      "role_id": 4,
+      "permission": "skip_slow_mode",
+      "allowed": 1
+    },
+    {
+      "role_id": 4,
+      "permission": "skip_link_filter",
+      "allowed": 1
     }
   ],
   "roles": [
     {
       "id": 1,
       "name": "Mod",
-      "level": 50,
+      "level": 3,
       "scope": "server",
       "color": "#3498db",
       "auto_assign": 0,
@@ -789,7 +814,7 @@
     {
       "id": 2,
       "name": "Channel Mod",
-      "level": 25,
+      "level": 2,
       "scope": "channel",
       "color": "#2ecc71",
       "auto_assign": 0,
@@ -821,7 +846,7 @@
     {
       "id": 4,
       "name": "Admin",
-      "level": 99,
+      "level": 4,
       "scope": "server",
       "color": "#e74c3c",
       "auto_assign": 0,
@@ -1037,10 +1062,6 @@
       "value": "false"
     },
     {
-      "key": "automod_link_exempt_level",
-      "value": "50"
-    },
-    {
       "key": "automod_link_min_account_hours",
       "value": "24"
     },
@@ -1167,6 +1188,10 @@
     {
       "key": "import_authors_cleared",
       "value": "1"
+    },
+    {
+      "key": "role_order",
+      "value": "{}"
     }
   ]
 }

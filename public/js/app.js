@@ -4,16 +4,16 @@
 //           notifications, volume sliders, status bar
 // ═══════════════════════════════════════════════════════════
 
-import SocketMethods   from './modules/app-socket.js?v=4.33.7934';
+import SocketMethods   from './modules/app-socket.js?v=4.33.8000';
 import SocketChannelMethods from './modules/app-socket-channels.js?v=4.33.7927';
-import SocketEventMethods from './modules/app-socket-events.js?v=4.33.7932';
+import SocketEventMethods from './modules/app-socket-events.js?v=4.33.8000';
 import UIBindMethods   from './modules/app-ui.js?v=4.33.7933';
 import ComposerMethods from './modules/app-composer.js?v=4.32.7704';
 import ScheduleFileMethods from './modules/app-schedule-files.js?v=4.27.24';
 import DraftMethods from './modules/app-drafts.js?v=4.29.94';
 import WhatsNewMethods from './modules/app-whats-new.js?v=4.27.25';
 import ComposerListMethods from './modules/app-composer-lists.js?v=4.33.7900';
-import ChannelMenuMethods from './modules/app-channel-menu.js?v=4.33.7901';
+import ChannelMenuMethods from './modules/app-channel-menu.js?v=4.33.8000';
 import VoiceControlMethods from './modules/app-voice-controls.js?v=4.32.12';
 import MediaGalleryMethods from './modules/app-media-gallery.js?v=4.31.59';
 import MessageActionMethods from './modules/app-message-actions.js?v=4.33.7932';
@@ -41,9 +41,9 @@ import SoundMethods from './modules/app-sounds.js?v=4.33.7933';
 import EmojiStickerMethods from './modules/app-emoji-stickers.js?v=4.33.7910';
 import EmojiSearchMethods from './modules/app-emoji-search.js?v=4.31.7313';
 import BotMethods from './modules/app-bots.js?v=4.32.7';
-import ContextMethods  from './modules/app-context.js?v=4.32.7600';
-import ChannelMethods  from './modules/app-channels.js?v=4.33.7932';
-import ChannelContextMethods from './modules/app-channel-context.js?v=4.33.7901';
+import ContextMethods  from './modules/app-context.js?v=4.33.8000';
+import ChannelMethods  from './modules/app-channels.js?v=4.33.8000';
+import ChannelContextMethods from './modules/app-channel-context.js?v=4.33.8000';
 import ChannelTypeMethods from './modules/app-channel-types.js?v=4.27.42';
 import ChannelOrganizeMethods from './modules/app-channel-organize.js?v=4.33.7901';
 import ChannelMergeMethods from './modules/app-channel-merge.js?v=4.29.60';
@@ -51,14 +51,14 @@ import ChannelManagerMethods from './modules/app-channel-manager.js?v=4.33.7901'
 import ChannelUnreadMethods from './modules/app-channel-unread.js?v=4.33.7927';
 import DmPinMethods from './modules/app-dm-pins.js?v=4.29.30';
 import DmSortMethods from './modules/app-dm-sort.js?v=4.29.65';
-import MessageMethods  from './modules/app-messages.js?v=4.33.7923';
+import MessageMethods  from './modules/app-messages.js?v=4.33.8000';
 import LinkPreviewMethods from './modules/app-link-previews.js?v=4.33.7922';
-import MessageToolMethods from './modules/app-message-tools.js?v=4.33.7914';
+import MessageToolMethods from './modules/app-message-tools.js?v=4.33.8000';
 import MoveToThreadMethods from './modules/app-move-to-thread.js?v=4.32.7702';
 import MovePickerMethods from './modules/app-move-picker.js?v=4.33.7914';
-import WindowFillMethods from './modules/app-window-fill.js?v=4.33.7915';
-import UnthreadMethods from './modules/app-unthread.js?v=4.33.7914';
-import UserMethods     from './modules/app-users.js?v=4.33.7933';
+import WindowFillMethods from './modules/app-window-fill.js?v=4.33.8000';
+import UnthreadMethods from './modules/app-unthread.js?v=4.33.8000';
+import UserMethods     from './modules/app-users.js?v=4.33.8000';
 import BirthdayMethods from './modules/app-birthdays.js?v=4.23.11';
 import VoiceMethods    from './modules/app-voice.js?v=4.29.83';
 import ThemePickerMethods from './modules/app-theme-picker.js?v=4.25.30';
@@ -72,38 +72,39 @@ import UtilityMethods  from './modules/app-utilities.js?v=4.33.7910';
 import MessageContentMethods from './modules/app-message-content.js?v=4.33.7922';
 import EmojiPickerMethods from './modules/app-emoji-picker.js?v=4.32.7318';
 import GifPickerMethods from './modules/app-gif-picker.js?v=4.29.20';
-import ThreadMethods from './modules/app-threads.js?v=4.32.7700';
-import AdminMethods    from './modules/app-admin.js?v=4.32.7601';
+import ThreadMethods from './modules/app-threads.js?v=4.33.8000';
+import AdminMethods    from './modules/app-admin.js?v=4.33.8000';
 import BrandingMethods from './modules/app-branding.js?v=4.33.7921';
-import MembersAdminMethods from './modules/app-members-admin.js?v=4.31.7401';
+import MembersAdminMethods from './modules/app-members-admin.js?v=4.33.8000';
 import AutocompleteMethods from './modules/app-autocomplete.js?v=4.32.7704';
 import StatusMethods from './modules/app-status.js?v=4.29.2';
 import DiscordImportMethods from './modules/app-discord-import.js?v=4.33.7933';
-import RoleMethods from './modules/app-roles.js?v=4.32.7702';
-import RoleAssignMethods from './modules/app-role-assign.js?v=4.32.7702';
-import ModerationMethods from './modules/app-moderation.js?v=4.32.7600';
+import RoleMethods from './modules/app-roles.js?v=4.33.8000';
+import RoleMenuMethods from './modules/app-role-menu.js?v=4.33.8000';
+import RoleDragMethods from './modules/app-role-drag.js?v=4.33.8000';
+import RolePickerMethods from './modules/app-role-picker.js?v=4.33.8000';
+import ModerationMethods from './modules/app-moderation.js?v=4.33.8000';
 import MessageLogMethods from './modules/app-message-logs.js?v=4.32.7601';
 import PlatformMethods from './modules/app-platform.js?v=4.32.7802';
-import SearchMethods   from './modules/app-search.js?v=4.32.7600';
+import SearchMethods   from './modules/app-search.js?v=4.33.8000';
 import FerryMethods    from './modules/app-ferry.js?v=4.29.82';
-import ForumMethods    from './modules/app-forum.js?v=4.33.7917';
+import ForumMethods    from './modules/app-forum.js?v=4.33.8000';
 import ForumBlogMethods from './modules/app-forum-blog.js?v=4.26.4';
 import ForumVoteMethods from './modules/app-forum-votes.js?v=4.24.3';
 import ForumPictureVoteMethods from './modules/app-forum-picture-votes.js?v=4.24.3';
 import CalendarMethods from './modules/app-calendar.js?v=4.31.7410';
-import RoleToolMethods from './modules/app-role-tools.js?v=4.29.102';
+import RoleToolMethods from './modules/app-role-tools.js?v=4.33.8000';
 import ChannelAddMemberMethods from './modules/app-channel-add-members.js?v=4.29.66';
-import PermMatrixMethods from './modules/app-perm-matrix.js?v=4.32.7702';
 import CallMethods from './modules/app-calls.js?v=4.22.24';
-import ScalingMethods from './modules/app-scaling.js?v=4.14.3';
-import GroupMethods from './modules/app-groups.js?v=4.32.7800';
+import ScalingMethods from './modules/app-scaling.js?v=4.33.8000';
+import GroupMethods from './modules/app-groups.js?v=4.33.8000';
 import TemplateMethods from './modules/app-templates.js?v=4.18.7';
 import MemberDefaultsMethods from './modules/app-member-defaults.js?v=4.31.7420';
 import DesktopActivityMethods from './modules/app-desktop-activity.js?v=4.29.68';
-import LoginBrandingMethods from './modules/app-login-branding.js?v=4.27.4';
+import LoginBrandingMethods from './modules/app-login-branding.js?v=4.33.8000';
 import MessageHighlightMethods from './modules/app-message-highlights.js?v=4.22.2';
 import BotComponentMethods from './modules/app-bot-components.js?v=4.33.7921';
-import BotAccountMethods from './modules/app-bot-accounts.js?v=4.32.7600';
+import BotAccountMethods from './modules/app-bot-accounts.js?v=4.33.8000';
 import MessageGroupingMethods from './modules/message-grouping.js?v=4.25.1';
 import ModCaseMethods from './modules/app-mod-cases.js?v=4.32.7600';
 import BlockedNameMethods from './modules/app-blocked-names.js?v=4.29.15';
@@ -116,9 +117,8 @@ import ThreadUnreadMethods from './modules/app-thread-unread.js?v=4.31.2';
 import ThreadDockMethods from './modules/app-thread-dock.js?v=4.25.7';
 import NavHistoryMethods from './modules/app-nav-history.js?v=4.29.59';
 import TypingMethods from './modules/app-typing.js?v=4.31.7450';
-import MessageNsfwMethods from './modules/app-message-nsfw.js?v=4.25.10';
+import MessageNsfwMethods from './modules/app-message-nsfw.js?v=4.33.8000';
 import MediaPlaybackMethods from './modules/app-media-playback.js?v=4.27.49';
-import PermDraftMethods from './modules/app-perm-draft.js?v=4.26.1';
 import ThreadScrollMethods from './modules/app-thread-scroll.js?v=4.24.26';
 import ChannelCategoryMethods from './modules/app-channel-categories.js?v=4.22.2';
 import ChannelPersonalOrderMethods from './modules/app-channel-personal-order.js?v=4.22.23';
@@ -263,9 +263,11 @@ class HavenApp {
       return;
     }
 
-    // Permission helper: true if user is admin or has mod role
-    this._canModerate = () => this.user.isAdmin || (this.user.effectiveLevel || 0) >= 25;
-    this._isServerMod = () => this.user.isAdmin || (this.user.effectiveLevel || 0) >= 50;
+    // Moderators are the people who can act on others, whatever their role is
+    // called. user.isAdmin covers the Owner and every administrator,
+    // user.isOwner the one person the server belongs to.
+    this._canModerate = () => this._hasPerm('kick_user') || this._hasPerm('mute_user');
+    this._canDeleteOthers = () => this._hasPerm('delete_message') || this._hasPerm('delete_lower_messages');
     this._hasPerm = (p) => this.user.isAdmin || (this.user.permissions || []).includes('*') || (this.user.permissions || []).includes(p);
     // Whether Settings should offer the Admin tab at all. One list, shared by
     // the tab switch, the admin panel container and the settings nav, so a
@@ -478,7 +480,7 @@ class HavenApp {
     this._setupMessageLogs();
     this._setupBlockedNames();
     this._initRoleManagement();
-    this._initPermMatrix();
+    this._initRoleMenu();
     this._initServerBranding();
     this._setupResizableSidebars();
     this.modMode = typeof ModMode === 'function' ? new ModMode() : null;
@@ -702,7 +704,9 @@ Object.assign(HavenApp.prototype,
   StatusMethods,
   DiscordImportMethods,
   RoleMethods,
-  RoleAssignMethods,
+  RoleMenuMethods,
+  RoleDragMethods,
+  RolePickerMethods,
   ModerationMethods,
   MessageLogMethods,
   PlatformMethods,
@@ -714,7 +718,6 @@ Object.assign(HavenApp.prototype,
   ForumPictureVoteMethods,
   CalendarMethods,
   RoleToolMethods,
-  PermMatrixMethods,
   CallMethods,
   ScalingMethods,
   GroupMethods,
@@ -741,7 +744,6 @@ Object.assign(HavenApp.prototype,
   TypingMethods,
   MessageNsfwMethods,
   MediaPlaybackMethods,
-  PermDraftMethods,
   ThreadScrollMethods,
   MoveToThreadMethods,
   MovePickerMethods,

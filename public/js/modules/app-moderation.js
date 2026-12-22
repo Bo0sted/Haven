@@ -401,7 +401,6 @@ _initAutomodPanel() {
 
   on('automod-min-account-hours', 'change', (e) => setKey('automod_link_min_account_hours', String(parseInt(e.target.value, 10) || 0)));
   on('automod-new-account-post-minutes', 'change', (e) => setKey('automod_new_account_post_minutes', String(Math.min(10080, Math.max(0, parseInt(e.target.value, 10) || 0)))));
-  on('automod-exempt-level', 'change', (e) => setKey('automod_link_exempt_level', String(parseInt(e.target.value, 10) || 0)));
   on('audit-events-channel', 'change', (e) => setKey('audit_events_channel', e.target.value));
   // Channels made since the page opened show up the next time it is opened.
   on('audit-events-channel', 'focus', () => this._fillAuditEventsChannels());
@@ -598,7 +597,6 @@ _applyAutomodSettings() {
   num('message-log-days', 'message_log_days', '0');
   num('automod-min-account-hours', 'automod_link_min_account_hours', '0');
   num('automod-new-account-post-minutes', 'automod_new_account_post_minutes', '0');
-  num('automod-exempt-level', 'automod_link_exempt_level', '50');
   this._fillAuditEventsChannels(s.audit_events_channel || '');
   // Only redraw the word groups when the stored value changed, so an admin
   // mid-edit is not wiped by an unrelated setting arriving.

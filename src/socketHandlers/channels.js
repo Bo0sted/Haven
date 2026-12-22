@@ -706,7 +706,7 @@ module.exports = function register(socket, ctx) {
     if (!channel) return socket.emit('error-msg', 'Channel not found');
     const grantRefusal = (id) => (typeof ctx.roleGrantRefusal === 'function' ? ctx.roleGrantRefusal(id) : 'Roles are not ready yet');
     // Clearing or replacing the role is held to the same line as setting it.
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       if (!reachableChannel(ctx, socket.user, channel.id)) return socket.emit('error-msg', 'Channel not found');
       const current = db.prepare('SELECT r.id FROM channels c JOIN roles r ON r.id = c.default_role_id WHERE c.id = ?').get(channel.id);
       const refusal = current && grantRefusal(current.id);
@@ -724,9 +724,9 @@ module.exports = function register(socket, ctx) {
       // A default role is handed to every member of the channel, the person
       // setting it included, so it follows the same line as assigning a role:
       // only roles below your own level, and only in a channel you are in.
-      if (!socket.user.isAdmin) {
+      if (!socket.user.isOwner) {
         const myLevel = getUserEffectiveLevel(socket.user.id);
-        if (role.level >= myLevel) return socket.emit('error-msg', `You can only use roles below your level (${myLevel})`);
+        if (role.level >= myLevel) return socket.emit('error-msg', 'You can only use roles below your own');
         if (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channel.id, socket.user.id)) {
           return socket.emit('error-msg', 'Channel not found');
         }
@@ -1106,7 +1106,7 @@ module.exports = function register(socket, ctx) {
     }
     const targetSockets = [...io.sockets.sockets.values()].filter(s => s.user && s.user.id === targetUserId);
     // Only into the rooms the invited person's role gates allow.
-    const targetIsAdmin = !!db.prepare('SELECT is_admin FROM users WHERE id = ?').get(targetUserId)?.is_admin;
+    const targetIsAdmin = ctx.isAdministrator(targetUserId);
     const gateFor = (ch) => targetIsAdmin || ctx.roleGateAllows(targetUserId, ch);
     const gatedRow = db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channel.id);
     for (const ts of targetSockets) {
@@ -1136,7 +1136,7 @@ module.exports = function register(socket, ctx) {
     if (!socket.user.isAdmin && !userHasPermission(socket.user.id, 'kick_user', channelId)) {
       return cb({ error: 'You don\'t have permission to remove users from channels' });
     }
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       const myLevel = getUserEffectiveLevel(socket.user.id, channelId);
       const targetLevel = getUserEffectiveLevel(targetUserId, channelId);
       if (targetLevel >= myLevel) return cb({ error: 'You can\'t remove a user with equal or higher rank' });

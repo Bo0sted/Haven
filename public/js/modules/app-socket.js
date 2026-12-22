@@ -305,8 +305,8 @@ _listenSession() {
     // Update avatar preview in settings if present
     this._updateAvatarPreview();
     this._updateBorderPreview();
-    // Show admin/mod controls based on role level
-    const canModerate = this.user.isAdmin || this.user.effectiveLevel >= 25;
+    // Show admin/mod controls based on what they may do
+    const canModerate = this._canModerate();
     const canCreateChannel = this.user.isAdmin || this._hasGlobalPerm('create_channel');
     document.getElementById('admin-controls').style.display = canCreateChannel ? 'block' : 'none';
     this._syncAddAllMembersRow();
@@ -333,9 +333,12 @@ _listenSession() {
     this.user.effectiveLevel = data.effectiveLevel || 0;
     this.user.permissions = data.permissions || [];
     this.user.globalPermissions = data.globalPermissions || [];
+    // Administrator comes and goes with a role, so it can change while online.
+    this.user.isAdmin = !!data.isAdmin;
+    this.user.isOwner = !!data.isOwner;
     localStorage.setItem('haven_user', JSON.stringify(this.user));
     // Refresh UI to reflect new permissions
-    const canModerate = this.user.isAdmin || this.user.effectiveLevel >= 25;
+    const canModerate = this._canModerate();
     const canCreateChannel = this.user.isAdmin || this._hasGlobalPerm('create_channel');
     const canCreateInvites = this.user.isAdmin || this._hasGlobalPerm('manage_server') || this._hasGlobalPerm('invite_users');
     document.getElementById('admin-controls').style.display = canCreateChannel ? 'block' : 'none';

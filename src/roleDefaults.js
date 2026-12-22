@@ -1,7 +1,8 @@
 'use strict';
 
 // Stock roles for a new server (and Reset to Default).
-// Admin/host is users.is_admin, not a row in `roles`.
+// The Owner is users.is_admin, not a row in `roles`. The number is each
+// role's place in the order (src/roleOrder.js).
 
 const MEMBER_PERMS = [
   'edit_own_messages', 'delete_own_messages', 'send_self_destruct', 'upload_files',
@@ -19,25 +20,25 @@ const MOD_PERMS = [
   'manage_webhooks', 'use_ferry', 'manage_emojis', 'manage_stickers',
   'manage_soundboard', 'manage_music_queue', 'manage_tags',
   'promote_user', 'read_only_override', 'view_audit_log', 'manage_display_names',
-  'highlight_messages',
+  'highlight_messages', 'skip_slow_mode', 'skip_link_filter',
 ];
 
 const CHANNEL_MOD_PERMS = [
   'kick_user', 'mute_user', 'delete_message', 'pin_message',
   'manage_sub_channels', 'rename_sub_channel', 'delete_lower_messages', 'move_messages',
   'upload_files', 'use_voice', 'view_history', 'view_channel_members', 'manage_music_queue',
-  'delete_own_messages', 'edit_own_messages', 'send_self_destruct',
+  'delete_own_messages', 'edit_own_messages', 'send_self_destruct', 'skip_slow_mode',
 ];
 
 function seedDefaultRoles(db) {
   const insertRole = db.prepare('INSERT INTO roles (name, level, scope, color) VALUES (?, ?, ?, ?)');
   const insertPerm = db.prepare('INSERT INTO role_permissions (role_id, permission, allowed) VALUES (?, ?, 1)');
 
-  const mod = insertRole.run('Mod', 50, 'server', '#3498db');
+  const mod = insertRole.run('Mod', 3, 'server', '#3498db');
   MOD_PERMS.forEach(p => insertPerm.run(mod.lastInsertRowid, p));
 
   // Channel-scoped; the default channel creator role is the highest channel role.
-  const channelMod = insertRole.run('Channel Mod', 25, 'channel', '#2ecc71');
+  const channelMod = insertRole.run('Channel Mod', 2, 'channel', '#2ecc71');
   CHANNEL_MOD_PERMS.forEach(p => insertPerm.run(channelMod.lastInsertRowid, p));
 
   const member = insertRole.run('Member', 1, 'server', '#95a5a6');
@@ -47,8 +48,8 @@ function seedDefaultRoles(db) {
   return { memberId: member.lastInsertRowid, modId: mod.lastInsertRowid, channelModId: channelMod.lastInsertRowid };
 }
 
-// The Admin role (#5707): a real role at the top that whoever holds admin
-// wears, so they look the part. It adds no power (that comes from is_admin).
+// The Admin role (#5707): a real role at the top that the Owner wears, so
+// they look the part. It adds no power (that comes from is_admin).
 // Its id is kept in server_settings so renaming it changes nothing, and an
 // admin who deletes it is never handed a new one.
 function getAdminRoleId(db) {
@@ -59,13 +60,13 @@ function getAdminRoleId(db) {
 }
 
 function createAdminRole(db, { name = 'Admin', color = '#e74c3c', icon = null } = {}) {
-  const { VALID_ROLE_PERMS, ADMIN_ONLY_PERMS } = require('./socketHandlers/helpers');
-  const id = db.prepare("INSERT INTO roles (name, level, scope, color, icon) VALUES (?, 99, 'server', ?, ?)")
+  const { VALID_ROLE_PERMS, POWER_PERMS } = require('./socketHandlers/helpers');
+  const id = db.prepare("INSERT INTO roles (name, level, scope, color, icon) SELECT ?, COALESCE(MAX(level), 0) + 1, 'server', ?, ? FROM roles")
     .run(name, color, icon).lastInsertRowid;
   const insertPerm = db.prepare('INSERT OR IGNORE INTO role_permissions (role_id, permission, allowed) VALUES (?, ?, 1)');
-  // Not the admin-only ones. The admin has those through is_admin, and on a
+  // Not the powerful ones. The Owner has those through is_admin, and on a
   // role they would pass to anyone, or any bot, the role was later given to.
-  VALID_ROLE_PERMS.filter(p => !ADMIN_ONLY_PERMS.includes(p)).forEach(p => insertPerm.run(id, p));
+  VALID_ROLE_PERMS.filter(p => !POWER_PERMS.includes(p)).forEach(p => insertPerm.run(id, p));
   return id;
 }
 
@@ -75,12 +76,12 @@ function createAdminRole(db, { name = 'Admin', color = '#e74c3c', icon = null } 
  */
 function trimAdminRolePerms(db) {
   if (db.prepare("SELECT 1 FROM server_settings WHERE key = 'admin_role_perms_trimmed'").get()) return;
-  const { ADMIN_ONLY_PERMS } = require('./socketHandlers/helpers');
+  const { POWER_PERMS } = require('./socketHandlers/helpers');
   db.transaction(() => {
     const id = getAdminRoleId(db);
     if (id) {
-      const marks = ADMIN_ONLY_PERMS.map(() => '?').join(',');
-      const n = db.prepare(`DELETE FROM role_permissions WHERE role_id = ? AND permission IN (${marks})`).run(id, ...ADMIN_ONLY_PERMS).changes;
+      const marks = POWER_PERMS.map(() => '?').join(',');
+      const n = db.prepare(`DELETE FROM role_permissions WHERE role_id = ? AND permission IN (${marks})`).run(id, ...POWER_PERMS).changes;
       if (n) console.log(`[roles] Took ${n} admin-only permission(s) off the Admin role; the admin keeps them without it`);
     }
     db.prepare("INSERT OR REPLACE INTO server_settings (key, value) VALUES ('admin_role_perms_trimmed', '1')").run();

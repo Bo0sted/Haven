@@ -3,7 +3,7 @@
 const bcrypt = require('bcryptjs');
 const { utcStamp, isInt } = require('./helpers');
 const { clearChannelRuntimeState } = require('../channelRotation');
-const { ipBanRefusal } = require('../ipBanGuard');
+const { ipBanRefusal, isStaff } = require('../ipBanGuard');
 const { deletableSql } = require('../protectedMessages');
 const { scrubUserMessages } = require('../scrubMessages');
 const { revokeSessions, forgetSession } = require('../auth');
@@ -157,7 +157,7 @@ module.exports = function register(socket, ctx) {
   // stands, as does one from someone of equal or higher rank. The same rule
   // as unban-user and the HTTP routes (modMayUndo in server.js).
   function mayUndo(placedBy) {
-    if (socket.user.isAdmin || !placedBy || placedBy === socket.user.id) return true;
+    if (socket.user.isOwner || !placedBy || placedBy === socket.user.id) return true;
     if (db.prepare('SELECT is_admin FROM users WHERE id = ?').get(placedBy)?.is_admin) return false;
     return getUserEffectiveLevel(placedBy) < getUserEffectiveLevel(socket.user.id);
   }
@@ -185,7 +185,7 @@ module.exports = function register(socket, ctx) {
       }
     }
 
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       const myLevel = getUserEffectiveLevel(socket.user.id, kickCh ? kickCh.id : null);
       const targetLevel = getUserEffectiveLevel(data.userId, kickCh ? kickCh.id : null);
       if (targetLevel >= myLevel) {
@@ -307,7 +307,7 @@ module.exports = function register(socket, ctx) {
     if (!db.prepare('SELECT 1 FROM bans WHERE user_id = ?').get(target.id)) {
       return cb({ error: 'Only a banned member\'s messages can be removed from here' });
     }
-    if (!socket.user.isAdmin && (target.is_admin || getUserEffectiveLevel(target.id) >= getUserEffectiveLevel(socket.user.id))) {
+    if (!socket.user.isOwner && (target.is_admin || getUserEffectiveLevel(target.id) >= getUserEffectiveLevel(socket.user.id))) {
       return cb({ error: 'You can\'t do that to someone of equal or higher rank' });
     }
     try {
@@ -328,7 +328,7 @@ module.exports = function register(socket, ctx) {
     const target = db.prepare('SELECT id, COALESCE(display_name, username) AS name, is_admin, is_bot FROM users WHERE id = ?').get(data.userId);
     return !target ? { error: 'User not found' }
       : target.is_bot ? { error: 'Bots have no sessions' }
-      : !socket.user.isAdmin && (target.is_admin || getUserEffectiveLevel(target.id) >= getUserEffectiveLevel(socket.user.id)) ? { error: 'You can\'t do that to someone of equal or higher rank' }
+      : !socket.user.isOwner && (target.is_admin || getUserEffectiveLevel(target.id) >= getUserEffectiveLevel(socket.user.id)) ? { error: 'You can\'t do that to someone of equal or higher rank' }
       : { target };
   };
   socket.on('get-member-sessions', (data, cb) => {
@@ -362,11 +362,11 @@ module.exports = function register(socket, ctx) {
     }
 
     const targetRow = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(data.userId);
-    if (targetRow && targetRow.is_admin && !socket.user.isAdmin) {
-      return refuse('You cannot ban an admin');
+    if (targetRow && targetRow.is_admin) {
+      return refuse('You cannot ban the Owner');
     }
 
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       const myLevel = getUserEffectiveLevel(socket.user.id);
       const targetLevel = getUserEffectiveLevel(data.userId);
       if (targetLevel >= myLevel) {
@@ -540,6 +540,9 @@ module.exports = function register(socket, ctx) {
 
     const targetUser = db.prepare('SELECT id, username, display_name, COALESCE(display_name, username) as displayName FROM users WHERE id = ?').get(data.userId);
     if (!targetUser) return socket.emit('error-msg', 'User not found');
+    if (getUserEffectiveLevel(targetUser.id) >= getUserEffectiveLevel(socket.user.id)) {
+      return socket.emit('error-msg', 'You can\'t delete someone of equal or higher rank');
+    }
 
     const reason = typeof data.reason === 'string' ? data.reason.trim().slice(0, 500) : '';
 
@@ -607,6 +610,8 @@ module.exports = function register(socket, ctx) {
         console.error('bulk-remove-users select error:', err);
         return cb({ error: 'Failed to look up selected accounts' });
       }
+      const myRank = getUserEffectiveLevel(socket.user.id);
+      targets = targets.filter(t => getUserEffectiveLevel(t.id) < myRank && !ctx.isAdministrator(t.id));
       if (targets.length === 0) return cb({ ok: true, removed: 0, total: requested.length });
       const ids = targets.map(t => t.id);
 
@@ -619,14 +624,12 @@ module.exports = function register(socket, ctx) {
           const { normalizeIp, socketClientIp } = require('../clientIp');
           // A cleaned-up account may share an address (CGNAT, a household)
           // with staff. Those addresses, this machine and the person running
-          // the cleanup stay open: anyone at moderator level (50) or above,
-          // and for a moderator also anyone at or above their own rank.
+          // the cleanup stay open, and so do those of anyone at or above
+          // their own rank.
           const guard = {
-            getUserEffectiveLevel,
             actorId: socket.user.id,
             actorIp: socketClientIp(socket),
-            protectAdmins: true,
-            protectLevel: socket.user.isAdmin ? 50 : Math.min(50, getUserEffectiveLevel(socket.user.id)),
+            isProtected: id => isStaff(userHasPermission, id) || getUserEffectiveLevel(id) >= getUserEffectiveLevel(socket.user.id),
           };
           const banIps = db.transaction((idList) => {
             const seen = new Set();
@@ -732,8 +735,8 @@ module.exports = function register(socket, ctx) {
     const cb = typeof callback === 'function' ? callback : () => {};
     const uid = socket.user.id;
 
-    if (socket.user.isAdmin) {
-      return cb({ error: 'Admins must transfer admin to another user before deleting their account' });
+    if (socket.user.isOwner) {
+      return cb({ error: 'The Owner has to transfer ownership to someone else before deleting their account' });
     }
 
     const password = typeof data.password === 'string' ? data.password : '';
@@ -878,14 +881,12 @@ module.exports = function register(socket, ctx) {
         return `That range is too wide. The widest you can ban is /${widest}.`;
       }
     }
-    // Staff who have used an address in the range. The admin may ban anyone
-    // but themselves; a moderator nobody at or above their own rank.
+    // Staff who have used an address in the range: nobody at or above the
+    // rank of whoever places the ban.
     return ipBanRefusal(db, entry, {
-      getUserEffectiveLevel,
       actorId: socket.user.id,
       actorIp: socketClientIp(socket),
-      protectAdmins: !socket.user.isAdmin,
-      protectLevel: socket.user.isAdmin ? Infinity : getUserEffectiveLevel(socket.user.id),
+      isProtected: id => getUserEffectiveLevel(id) >= getUserEffectiveLevel(socket.user.id),
     });
   }
 
@@ -957,7 +958,7 @@ module.exports = function register(socket, ctx) {
     // Try the canonical form first, then the literal string, so entries stored
     // by older versions (pre-normalisation) can still be lifted from the UI.
     const ip = _canonicalBanEntry(raw);
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       const placed = db.prepare('SELECT banned_by FROM ip_bans WHERE ip = ? OR ip = ?').get(ip, raw);
       if (placed && placed.banned_by && placed.banned_by !== socket.user.id) {
         const banner = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(placed.banned_by);

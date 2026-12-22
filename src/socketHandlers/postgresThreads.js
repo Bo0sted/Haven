@@ -151,9 +151,9 @@ function createPostgresThreads(io, db, posting, channelMembers) {
           maxChars: parseInt(saved.max_message_chars, 10) || 2000, maxAttachments: saved.max_attachments,
         });
         if (why) throw new Error(why);
-        const level = await posting.checkChannelPosting(tx, socket, channel, permissions, saved);
-        if (level === null) return;
-        const content = await posting.cleanRoomText(tx, data, picked.content, user, channel, permissions, saved, level, { thread: true });
+        const skips = await posting.checkChannelPosting(tx, socket, channel, permissions, saved);
+        if (skips === null) return;
+        const content = await posting.cleanRoomText(tx, data, picked.content, user, channel, permissions, saved, skips, { thread: true });
         if (!content) return;
 
         // Outside a blog, replying to the parent itself is a plain thread
@@ -169,7 +169,7 @@ function createPostgresThreads(io, db, posting, channelMembers) {
         if (blog.picsOnly && !await blogCommentAllowed(tx, parent, user.id, replyTo)) {
           throw new Error('In this blog, comments go on a picture: open its comments and write there');
         }
-        const slowKey = posting.checkSlowMode(user, channel, level);
+        const slowKey = posting.checkSlowMode(user, channel, skips);
         const row = await insertThreadReply(tx, {
           channelId: channel.id, userId: user.id, parentId, content, replyTo, silent: picked.silent ? 1 : 0,
           blogComment: authorComment(parent, user.id, replyTo, data.asComment),

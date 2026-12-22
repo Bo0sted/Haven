@@ -52,7 +52,7 @@ const { creatorCanReachChannel } = require('../botAccess');
 const { sweepExpiredChannels } = require('../db/channelDeletion');
 const { notifyExpiry } = require('./channelManagement');
 const protectedMessages = require('../protectedMessages');
-const { ipBanRefusal } = require('../ipBanGuard');
+const { ipBanRefusal, isStaff } = require('../ipBanGuard');
 
 const { createActivity } = require('../activity');
 const createDmCalls = require('../dmCalls');
@@ -106,6 +106,7 @@ const registerMessageStats = require('./messageStats');
 const { createMessageLog } = require('../messageLog');
 const { createAuditEvents } = require('../auditEvents');
 const createLiveAccess = require('./liveAccess');
+const { administratorIds } = require('../administrators');
 const { createMemberView } = require('../memberView');
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').toLowerCase();
 
@@ -153,7 +154,7 @@ function setupSocketHandlers(io, db, opts = {}) {
 
   // ── Permission helpers (shared across all connections) ───
   const {
-    getChannelRoleChain, getUserEffectiveLevel,
+    getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator,
     userHasPermission, getUserPermissions, getUserGlobalPermissions, getUserRoles, getUserHighestRole, getUserAllRoles,
     parseRoleGate, roleGateAllows, getUserUploadMb, syncRoleGateMemberships
   } = createPermissions(db);
@@ -264,7 +265,11 @@ function setupSocketHandlers(io, db, opts = {}) {
   // What a saved server setting sets off: live updates and follow-ups.
   const settingEffects = createSettingEffects({ io, automod, channelUsers, emitOnlineUsers, onReferrerPolicyChange, logAudit });
   // Live pushes to people whose roles or role permissions changed.
-  const roleRefresh = createRoleRefresh({ io, db, state, userHasPermission, getUserEffectiveLevel, getUserPermissions, getUserGlobalPermissions, getUserRoles, emitOnlineUsers, getEnrichedChannels, onRolesChanged: checkBotAuditStream });
+  const roleRefresh = createRoleRefresh({
+    io, db, state, userHasPermission, isOwner, isAdministrator, getUserEffectiveLevel, getUserPermissions, getUserGlobalPermissions,
+    getUserRoles, roleGateAllows, syncRoleGateMemberships, emitOnlineUsers, getEnrichedChannels, onRolesChanged: checkBotAuditStream,
+    cutOff: (...args) => liveAccess.cutOff(...args)
+  });
 
   // ── Voice relay (Large Server Setup) ─────────────────────
   // Off unless the admin turns it on. When its worker process goes away, the
@@ -777,7 +782,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     const rows = db.prepare(
       'SELECT c.id, c.code, c.is_dm, c.role_gate FROM channels c JOIN channel_members cm ON cm.channel_id = c.id WHERE cm.user_id = ?'
     ).all(userId);
-    const admin = !!db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId)?.is_admin;
+    const admin = isAdministrator(userId);
     return new Set(rows.filter(r => admin || r.is_dm || roleGateAllows(userId, r)).map(r => r.code));
   }
 
@@ -969,7 +974,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     // membership when they lack the roles, but the channel is hidden from
     // them, so they are not listed in it either. Admins always pass.
     const gated = !!(channel && !channel.is_dm && parseRoleGate(channel.role_gate));
-    const adminIds = gated ? new Set(db.prepare('SELECT id FROM users WHERE is_admin = 1').all().map(r => r.id)) : null;
+    const adminIds = gated ? administratorIds(db) : null;
     const passesGate = (id) => !gated || adminIds.has(id) || roleGateAllows(id, channel);
     const memberIds = new Set();
     if (channel) {
@@ -1803,8 +1808,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     const cfg = ferry.getConfig();
     if (!cfg.enabled || !cfg.token || !ferryLinksFor(channelId).length) return;
     try {
-      const adminRow = db.prepare('SELECT is_admin FROM users WHERE id = ?');
-      const mayUse = (uid) => !!adminRow.get(uid)?.is_admin || userHasPermission(uid, 'use_ferry', channelId);
+      const mayUse = (uid) => userHasPermission(uid, 'use_ferry', channelId);
       const on = ferryReactions.botShouldReact(db, messageId, emoji, mayUse);
       if (added && on) ferry.reactOnDiscord(messageId, emoji, true);
       else if (!added && !on) ferry.reactOnDiscord(messageId, emoji, false);
@@ -2173,7 +2177,8 @@ function setupSocketHandlers(io, db, opts = {}) {
           if (db.async.kind !== 'sqlite') throw new Error('PostgreSQL admin bootstrap is not migrated yet');
           uRow.is_admin = require('../adminBootstrap')(db, user.id, ADMIN_USERNAME);
         }
-        socket.user.isAdmin = !!uRow.is_admin;
+        socket.user.isOwner = !!uRow.is_admin;
+        socket.user.isAdmin = isAdministrator(user.id);
       } catch (err) {
         // The account could not be checked (revoked? still admin?), so the
         // connection is refused rather than trusting what the token says.
@@ -2199,7 +2204,7 @@ function setupSocketHandlers(io, db, opts = {}) {
       try {
         socket.user.roles = getUserRoles(user.id);
         socket.user.effectiveLevel = getUserEffectiveLevel(user.id);
-      } catch { socket.user.roles = []; socket.user.effectiveLevel = socket.user.isAdmin ? 100 : 0; }
+      } catch { socket.user.roles = []; socket.user.effectiveLevel = 0; }
 
       // Record IP for future "ban IP" lookups. Kept to the 5 most-recent
       // distinct IPs per user; older entries are pruned to bound storage.
@@ -2353,6 +2358,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     socket.emit('session-info', {
       id: socket.user.id, username: socket.user.username,
       isAdmin: socket.user.isAdmin,
+      isOwner: socket.user.isOwner,
       // Opens the Bots page in Admin settings to a bot's Bot Creators.
       botCreator: botAccounts.isBotCreator(db, socket.user.id),
       botAccount: !!socket.user.botAccount,
@@ -2586,7 +2592,7 @@ function setupSocketHandlers(io, db, opts = {}) {
         verdict = automod.checkText(text, {
           userId: socket.user.id,
           isAdmin: socket.user.isAdmin,
-          effectiveLevel: getUserEffectiveLevel(socket.user.id, opts.channelId || null),
+          exempt: userHasPermission(socket.user.id, 'skip_link_filter', opts.channelId || null),
           createdAt: opts.createdAt || socket.user.createdAt,
           surface: opts.surface || 'message',
           markdown: !!opts.markdown
@@ -2640,8 +2646,9 @@ function setupSocketHandlers(io, db, opts = {}) {
       if (!outcome || outcome.action === 'none' || outcome.action === 'warn') return;
 
       // Never let automod act on staff. A misconfigured allowlist should not
-      // be able to mute the person who has to fix it.
-      if (socket.user.isAdmin) return;
+      // be able to mute the person who has to fix it, and whoever sets it up
+      // cannot turn it on the staff above them.
+      if (socket.user.isAdmin || isStaff(userHasPermission, socket.user.id)) return;
 
       const reason = `Auto-mod: ${verdict.rule}${verdict.host ? ` (${verdict.host})` : ''}`.slice(0, 200);
       const actorId = _automodActorId();
@@ -2677,15 +2684,10 @@ function setupSocketHandlers(io, db, opts = {}) {
             const ips = db.prepare('SELECT ip FROM user_ips WHERE user_id = ? ORDER BY last_seen DESC LIMIT 3').all(socket.user.id);
             const stmt = db.prepare('INSERT OR REPLACE INTO ip_bans (ip, banned_by, reason) VALUES (?, ?, ?)');
             // Never this machine, and never an address used by anyone automod
-            // would leave alone: an admin, a moderator (50) or anyone at the
-            // configured exempt level. A spammer on the same CGNAT address or
-            // home network as staff loses the account, not the address.
-            const exemptLevel = parseInt(automod.settings().automod_link_exempt_level, 10);
-            const guard = {
-              getUserEffectiveLevel,
-              protectAdmins: true,
-              protectLevel: Number.isFinite(exemptLevel) && exemptLevel >= 0 ? Math.min(50, exemptLevel) : 50,
-            };
+            // would leave alone or by other staff. A spammer on the same CGNAT
+            // address or home network as staff loses the account, not the
+            // address.
+            const guard = { isProtected: id => isStaff(userHasPermission, id) };
             let banned = 0;
             for (const r of ips) {
               const norm = normalizeIp(r.ip);
@@ -2807,7 +2809,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     const ctx = {
       io, db, state,
       // Permissions
-      getChannelRoleChain, getUserEffectiveLevel,
+      getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator,
       userHasPermission, getUserPermissions, getUserGlobalPermissions, getUserRoles, getUserHighestRole, getUserAllRoles,
       parseRoleGate, roleGateAllows, getUserUploadMb, syncRoleGateMemberships,
       // Broadcast helpers
@@ -3039,7 +3041,7 @@ function setupSocketHandlers(io, db, opts = {}) {
 
   // Handed back so server.js can mount the account-linking HTTP routes against
   // the same engine instance the socket layer is using.
-  return { kickFromChannel, activity, state, userHasPermission, getUserEffectiveLevel, rotatePrivateCodesAfterRemoval, broadcastChannelLists, syncRoleGateMemberships, settingEffects, logAudit, roleGateAllows, refreshRoleHolders: roleRefresh.refreshRoleHolders, sendPushNotifications, messageLog };
+  return { kickFromChannel, activity, state, userHasPermission, isAdministrator, getUserEffectiveLevel, rotatePrivateCodesAfterRemoval, broadcastChannelLists, syncRoleGateMemberships, settingEffects, logAudit, roleGateAllows, refreshRoleHolders: roleRefresh.refreshRoleHolders, refreshEveryone: roleRefresh.refreshEveryone, sendPushNotifications, messageLog };
 }
 
 module.exports = { setupSocketHandlers, sanitizeText, sanitizeSoundName, sanitizeBorderTransform, toReplyContext };

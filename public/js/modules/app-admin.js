@@ -6,8 +6,8 @@ export default {
 // ── First-Time Setup Wizard ─────────────────────────────
 
 _maybeShowSetupWizard() {
-  // Only show for admin, only if wizard hasn't been completed
-  if (!this.user?.isAdmin) return;
+  // Only for the Owner, and only until it has been completed.
+  if (!this.user?.isOwner) return;
   if (this.serverSettings?.setup_wizard_complete === 'true') return;
   if (this._wizardShown) return;
   this._wizardShown = true;
@@ -277,12 +277,12 @@ _applyOidcSettings() {
   set('oidc-button-label', s.oidc_button_label);
   check('oidc-enabled', s.oidc_enabled === '1');
   check('oidc-create-users', s.oidc_create_users !== '0');
-  // Only the admin changes these (the server refuses anyone else), so a
-  // server manager sees them greyed out instead of getting an error on save.
-  const adminOnly = !this.user?.isAdmin;
+  // Only the Owner changes these (the server refuses anyone else), so everyone
+  // else sees them greyed out instead of getting an error on save.
+  const locked = !this.user?.isOwner;
   for (const id of ['oidc-issuer-url', 'oidc-client-id', 'oidc-scopes', 'oidc-button-label', 'oidc-enabled', 'oidc-create-users']) {
     const el = document.getElementById(id);
-    if (el) el.disabled = adminOnly;
+    if (el) el.disabled = locked;
   }
 
   const warn = document.getElementById('oidc-secret-warning');
@@ -523,8 +523,8 @@ _applyServerSettings() {
     document.querySelectorAll('.auto-backup-include').forEach(el => {
       el.checked = abSections.includes(el.value);
     });
-    // The backup list is admin only; asking for it as anyone else only logs a 403.
-    if (this.user?.isAdmin && typeof this._refreshAutoBackupList === 'function') this._refreshAutoBackupList();
+    // The backup list is the Owner's; asking for it as anyone else only logs a 403.
+    if (this.user?.isOwner && typeof this._refreshAutoBackupList === 'function') this._refreshAutoBackupList();
 
     const updateBannerAdminOnly = document.getElementById('update-banner-admin-only');
     if (updateBannerAdminOnly) {
@@ -759,8 +759,8 @@ _syncSettingsNav() {
   // Key value: A list of roles that can access the section, or a dictionary
   // of roles listing the sub-sections they can access. ('*' for all subsection access)
   const settingsSectionsAccess = {
-    'section-update':       [],
-    'section-extension-updates': [],
+    'section-update':       'owner',
+    'section-extension-updates': 'owner',
     'section-branding':     ['manage_server'],
     'section-channel-types': ['manage_server'],
     'section-presence':     [],
@@ -777,8 +777,8 @@ _syncSettingsNav() {
     'section-invite':       {'manage_server': '*', 'invite_users': ['invite-links-block']}, // invite_users only have access to the id="invite-links-block" section within id="section-invite"
     'section-guests':       [],
     'section-cleanup':      ['manage_server'],
-    'section-backup':       ['manage_server'],
-    'section-template':     [],
+    'section-backup':       'owner',
+    'section-template':     'owner',
     'section-uploads':      ['manage_server'],
     'section-tags-admin':   ['manage_tags'],
     'section-connectivity': [],
@@ -812,6 +812,7 @@ _syncSettingsNav() {
   const getSectionAccess = (target) => {
     const access = settingsSectionsAccess[target];
 
+    if (access === 'owner') return this.user?.isOwner ? '*' : null;
     if (isAdmin) return '*';
     // A bot's Bot Creators see the Bots page, with only their bots on it.
     if (target === 'section-bot-accounts' && this.user?.botCreator) return '*';
@@ -846,20 +847,11 @@ _syncSettingsNav() {
   // Admin settings navigation.
   // Unknown nav targets are hidden for non-admins.
   document.querySelectorAll('.settings-nav-item.settings-nav-admin').forEach(navItem => {
-    if (isAdmin) {
-      navItem.style.display = '';
-      return;
-    }
     navItem.style.display = canAccessSection(navItem.dataset.target) ? '' : 'none';
   });
 
   // Admin settings navigation group labels.
   document.querySelectorAll('.settings-nav-group-label.settings-nav-admin').forEach(label => {
-    if (isAdmin) {
-      label.style.display = '';
-      return;
-    }
-
     let hasVisibleItem = false;
     let sibling = label.nextElementSibling;
     while (sibling && !sibling.classList.contains('settings-nav-group-label')) {

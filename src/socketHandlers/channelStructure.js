@@ -41,7 +41,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
           if (!row || row.bot_disabled || (row.password_version || 1) !== actor.pwv) {
             return () => { socket.emit('session-invalidated'); socket.disconnect(true); };
           }
-          actor = { ...actor, isAdmin: !!row.is_admin };
+          actor = { ...actor, isOwner: !!row.is_admin, isAdmin: yield perms.isAdministrator(actor.id) };
         }
         return yield* change(tx, actor, perms, data, reply);
       }

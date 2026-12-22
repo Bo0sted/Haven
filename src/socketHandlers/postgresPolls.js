@@ -87,12 +87,12 @@ function createPostgresPolls({ io, db, posting, readPositions, channelMembers })
       if (channel.text_enabled === 0) throw new Error('Polls are not allowed when text is disabled');
       const saved = await postingSettings(tx);
       const permissions = createPermissions(tx);
-      const level = await posting.checkChannelPosting(tx, socket, channel, permissions, saved);
-      if (level === null) return null;
+      const skips = await posting.checkChannelPosting(tx, socket, channel, permissions, saved);
+      if (skips === null) return null;
       request.question = sanitizeText(request.question);
       if (!request.question) return null;
-      await checkText(tx, [request.question, ...request.options].join('\n'), user, saved, { surface: 'message', effectiveLevel: level });
-      const slowKey = posting.checkSlowMode(user, channel, level);
+      await checkText(tx, [request.question, ...request.options].join('\n'), user, saved, { surface: 'message', exempt: skips.filter });
+      const slowKey = posting.checkSlowMode(user, channel, skips);
       const options = [];
       for (const option of request.options) options.push(await pingSafe(tx, permissions, user, channel.id, option));
       const question = await pingSafe(tx, permissions, user, channel.id, request.question);

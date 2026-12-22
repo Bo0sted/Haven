@@ -50,7 +50,6 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
   const threads = createPostgresThreads(io, db, posting, channelMembers);
   const lists = createChannelLists({
     db, userHasPermission: permissions.userHasPermission, roleGateAllows: permissions.roleGateAllows,
-    getUserEffectiveLevel: permissions.getUserEffectiveLevel,
   });
   const registerChannelSettings = createPostgresChannelSettings({ io, db, permissions, broadcastChannelLists, logAudit });
   const registerForum = createPostgresForum({
@@ -71,15 +70,16 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
     const ids = [...new Set(sockets.map(s => s.user.id))];
     if (!ids.length) return [];
     const marks = ids.map(() => '?').join(',');
-    const rows = await tx.prepare(`SELECT u.id, u.is_admin, u.password_version FROM users u
-      WHERE u.id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.user_id = u.id)
-        AND ((u.is_admin = 1 AND ? = 0) OR EXISTS
-          (SELECT 1 FROM channel_members cm WHERE cm.channel_id = ? AND cm.user_id = u.id))`)
-      .all(...ids, room.is_dm, room.id);
+    const rows = await tx.prepare(`SELECT u.id, u.password_version,
+        EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = ? AND cm.user_id = u.id) AS member
+      FROM users u
+      WHERE u.id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.user_id = u.id)`)
+      .all(room.id, ...ids);
     const allowed = new Map();
     const perms = createPermissions(tx);
     for (const row of rows) {
-      if (row.is_admin || await perms.roleGateAllows(row.id, room)) allowed.set(row.id, row.password_version || 1);
+      const seesAll = !room.is_dm && await perms.isAdministrator(row.id);
+      if (seesAll || (row.member && (room.is_dm || await perms.roleGateAllows(row.id, room)))) allowed.set(row.id, row.password_version || 1);
     }
     return sockets.filter(s => allowed.get(s.user.id) === s.user.pwv).map(s => s.id);
   }
@@ -118,7 +118,7 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
       socket.sessionToken = socket.handshake.auth.token;
       socket.user = {
         id: row.id, username: row.username, displayName: row.display_name || row.username,
-        isAdmin: !!row.is_admin, isGuest: !!row.is_guest, pwv: row.password_version || 1,
+        isOwner: !!row.is_admin, isAdmin: await permissions.isAdministrator(row.id), isGuest: !!row.is_guest, pwv: row.password_version || 1,
         avatar: row.avatar || null, avatar_shape: row.avatar_shape || 'circle',
         border: row.border || null, borderTransform: parseBorderTransform(row.border_transform),
         animate_profile: row.animate_profile || 'trigger', ...status,
@@ -179,7 +179,7 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
           if (!socket.connected) continue;
           try {
             const account = await currentAccount(socket);
-            if (account && socket.connected) await sendChannelList(socket, !!account.is_admin, shared);
+            if (account && socket.connected) await sendChannelList(socket, await permissions.isAdministrator(socket.user.id), shared);
           } catch (err) {
             console.warn('[postgres-preview] channel list refresh failed:', err.code || err.message);
           }
@@ -231,7 +231,8 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
             socket.disconnect(true);
             return;
           }
-          socket.user.isAdmin = !!account.is_admin;
+          socket.user.isOwner = !!account.is_admin;
+          socket.user.isAdmin = await permissions.isAdministrator(account.id);
           return handler(...args);
         }).catch(err => {
           console.warn('[postgres-preview] ' + event + ' failed:', err.code || err.message);

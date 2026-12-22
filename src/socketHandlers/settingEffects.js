@@ -11,7 +11,7 @@
 // update below, and the audit log records that they changed, not the value.
 // import_authors_cleared and fcm_hide_default_applied are markers the server
 // keeps for itself (src/importAuthors.js, src/database.js).
-const NEVER_SENT_SETTINGS = new Set(['ferry_bot_token', 'import_authors_cleared', 'fcm_hide_default_applied']);
+const NEVER_SENT_SETTINGS = new Set(['ferry_bot_token', 'import_authors_cleared', 'fcm_hide_default_applied', 'role_order']);
 const ADMIN_ONLY_SETTINGS = new Set([
   'giphy_api_key', 'klipy_api_key', 'tenor_api_key', 'server_code', 'registration_token',
   'turn_password', 'turnstile_secret_key',

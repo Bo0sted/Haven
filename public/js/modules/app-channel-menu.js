@@ -818,8 +818,9 @@ _bindChannelMenu() {
   document.getElementById('channel-roles-assign-btn')?.addEventListener('click', () => {
     this._assignChannelRole();
   });
-  document.getElementById('channel-roles-create-btn')?.addEventListener('click', () => {
-    this._createChannelRole();
+  document.getElementById('channel-roles-edit-btn')?.addEventListener('click', () => {
+    document.getElementById('channel-roles-modal').style.display = 'none';
+    this._openRoleMenu();
   });
   document.getElementById('webhook-create-btn')?.addEventListener('click', () => {
     const name = document.getElementById('webhook-name-input').value.trim();

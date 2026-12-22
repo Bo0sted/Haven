@@ -47,6 +47,9 @@ test('automatic roles and channel links stay within what the editor could give o
   assert.ok(link && /not in/.test(link.error), 'linking to a channel the mod is not in is refused');
   const tooHigh = await h.ask(A, 'create-role', { name: 'Senior', level: 80, permissions: [] });
   assert.ok(tooHigh.roleId);
+  const order = (await h.ask(A, 'get-roles', {})).roles.filter((r) => r.level > 0).sort((a, b) => b.level - a.level).map((r) => r.id);
+  const moved = await h.ask(A, 'set-role-order', { roleIds: [tooHigh.roleId, ...order.filter((id) => id !== tooHigh.roleId)] });
+  assert.ok(moved.success, JSON.stringify(moved));
   const highAuto = await h.ask(M, 'update-role', { roleId: tooHigh.roleId, autoAssign: true });
   assert.ok(highAuto && highAuto.error, 'a role above the mod cannot be made automatic');
 

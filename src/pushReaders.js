@@ -1,5 +1,7 @@
 'use strict';
 
+const { administratorIds } = require('./administrators');
+
 // Who may be sent a push for a message in a channel.
 //
 // A push shows the sender, the channel and the start of the message, on a
@@ -25,7 +27,7 @@ function pushReaders(db, channelId, roleGateAllows) {
     banned = new Set(db.prepare(`
       SELECT b.user_id FROM bans b JOIN channel_members cm ON cm.user_id = b.user_id WHERE cm.channel_id = ?
     `).all(channelId).map(r => r.user_id));
-    admins = new Set(db.prepare('SELECT id FROM users WHERE is_admin = 1').all().map(r => r.id));
+    admins = administratorIds(db);
   } catch (err) {
     console.warn('[push] could not check who may read the channel, sending no push:', err.message);
     return () => false;

@@ -4,6 +4,7 @@
 // fail explicitly instead of running synchronous SQLite handlers on promises.
 const { getDb } = require('../../database');
 const { verifyTokenAsync } = require('../../auth');
+const createPermissions = require('../../socketHandlers/asyncPermissions');
 const publicGets = new Set(['/api/health','/api/version','/api/public-config','/api/themes','/api/plugins','/api/donors','/api/games','/api/media-proxy','/api/auth/registration-info','/api/auth/guest-info']);
 const authPosts = new Set(['/api/auth/register','/api/auth/login']);
 const protectedGets = new Set(['/api/auth/validate','/api/auth/totp/status','/api/auth/recovery-codes/status','/api/auth/user-servers',
@@ -35,7 +36,7 @@ function installPostgresPreviewHttp(app) {
       const account = await db.prepare('SELECT username, is_admin FROM users WHERE id = ?').get(decoded.id);
       if (!account || account.username !== decoded.username) return res.status(401).json({ error: 'Unauthorized' });
       if (await db.prepare('SELECT 1 FROM bans WHERE user_id = ?').get(decoded.id)) return res.status(403).json({ error: 'Forbidden' });
-      req.postgresUser = { ...decoded, isAdmin: !!account.is_admin };
+      req.postgresUser = { ...decoded, isAdmin: await createPermissions(db).isAdministrator(decoded.id) };
       if (route === '/api/ice-servers') return res.json({ iceServers: [] });
       if (route === '/api/bot-commands') return res.json({ commands: [] });
       if (route === '/api/push/vapid-key') return res.json({ key: null });

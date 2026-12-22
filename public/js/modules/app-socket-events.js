@@ -431,7 +431,7 @@ _listenMessageChanges() {
     document.getElementById('admin-controls').style.display = canCreate ? 'block' : 'none';
     // Same gate as login and roles-updated, so a moderator who changes their
     // display name keeps the Admin tab instead of losing it until reload.
-    const canModerate = data.user.isAdmin || (this.user.effectiveLevel || 0) >= 25;
+    const canModerate = this._canModerate();
     document.getElementById('admin-mod-panel').style.display = (canModerate || this._hasAnyAdminSettingsAccess()) ? 'block' : 'none';
   });
 

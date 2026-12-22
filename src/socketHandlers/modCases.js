@@ -13,7 +13,7 @@ module.exports = function register(socket, ctx, on = socket.on.bind(socket)) {
 
   function* outranks(access, target) {
     if (!target || target.is_admin) return false;
-    if (access.isAdmin) return true;
+    if (access.isOwner) return true;
     try {
       const myLevel = yield access.level(socket.user.id);
       return myLevel > (yield access.level(target.id));
@@ -85,7 +85,7 @@ module.exports = function register(socket, ctx, on = socket.on.bind(socket)) {
     if (row.user_id === socket.user.id) return refuse("You can't revoke your own record");
     const target = yield tx.prepare('SELECT id, is_admin FROM users WHERE id = ?').get(row.user_id);
     if (!(yield* outranks(access, target))) return refuse("You can't revoke records of someone at or above your own rank");
-    if (!access.isAdmin && row.actor_id && row.actor_id !== socket.user.id) {
+    if (!access.isOwner && row.actor_id && row.actor_id !== socket.user.id) {
       const placer = yield tx.prepare('SELECT is_admin FROM users WHERE id = ?').get(row.actor_id);
       if (placer && (placer.is_admin || (yield access.level(row.actor_id)) >= (yield access.level(socket.user.id)))) {
         return refuse("You can't revoke a record placed by someone of equal or higher rank");

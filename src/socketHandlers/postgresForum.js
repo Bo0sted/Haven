@@ -383,8 +383,8 @@ function createPostgresForum({ io, db, permissions, broadcastChannelLists, logAu
         const title = topicTitle(data.title);
         const saved = await postingChecks.postingSettings(tx);
         if (title && !user.isAdmin && saved.automod_enabled === 'true') {
-          const level = await perms.getUserEffectiveLevel(user.id, channel.id);
-          await postingChecks.checkText(tx, title, user, saved, { surface: 'edit', effectiveLevel: level });
+          const exempt = await perms.userHasPermission(user.id, 'skip_link_filter', channel.id);
+          await postingChecks.checkText(tx, title, user, saved, { surface: 'edit', exempt });
         }
         const tags = pickTopicTags(topic.forum_tags, data.tags);
         const closed = typeof data.closed === 'boolean' ? (data.closed ? 1 : 0) : null;

@@ -2,6 +2,7 @@
 
 const { isInt } = require('./helpers');
 const createAsyncPermissions = require('./asyncPermissions');
+const { OWNER_RANK } = require('../roleOrder');
 
 // One pg client owns the snapshot and takes one query at a time. SQLite
 // runs the same reads and replies before another socket event can intervene.
@@ -16,8 +17,8 @@ function readRows(db, reads, build) {
   return build(...reads.map(read => read()));
 }
 
-function roleList(db, aboveZero = false) {
-  return db.prepare(`SELECT * FROM roles ${aboveZero ? 'WHERE level > 0' : ''} ORDER BY level DESC`).all();
+function roleList(db) {
+  return db.prepare('SELECT * FROM roles ORDER BY level DESC, id').all();
 }
 
 function rolePermissions(db) {
@@ -30,8 +31,8 @@ function attachPermissions(roles, permissions) {
   return roles;
 }
 
-function rolesWithPermissions(db, aboveZero = false) {
-  return readRows(db, [() => roleList(db, aboveZero), () => rolePermissions(db)], attachPermissions);
+function rolesWithPermissions(db) {
+  return readRows(db, [() => roleList(db), () => rolePermissions(db)], attachPermissions);
 }
 
 function channelMemberRoles(db, code) {
@@ -69,7 +70,7 @@ function channelMemberRoles(db, code) {
 function permissionPanelUsers(db) {
   const order = db.kind === 'postgres' ? 'LOWER(COALESCE(display_name, username))' : '"displayName" COLLATE NOCASE';
   const people = () => db.prepare(`
-    SELECT id, username, COALESCE(display_name, username) AS "displayName", avatar, avatar_shape, is_admin
+    SELECT id, username, COALESCE(display_name, username) AS "displayName", avatar, avatar_shape, is_admin, is_bot, is_guest
     FROM users ORDER BY is_admin DESC NULLS LAST, ${order}
   `).all();
   const assignments = () => db.prepare(`
@@ -83,9 +84,7 @@ function permissionPanelUsers(db) {
     GROUP BY ur.user_id, rp.permission ORDER BY ur.user_id, MIN(ur.role_id), rp.permission
   `).all();
   const overrides = () => db.prepare(`
-    SELECT o.user_id, o.permission, o.allowed,
-           EXISTS(SELECT 1 FROM role_permissions rp WHERE rp.role_id = o.role_id
-                  AND rp.permission = o.permission AND rp.allowed = 1) AS role_has
+    SELECT o.user_id, o.permission, o.allowed
     FROM user_role_perms o WHERE o.channel_id IS NULL ORDER BY o.id
   `).all();
   return readRows(db, [people, assignments, grants, overrides], (users, held, allowed, custom) => {
@@ -98,20 +97,21 @@ function permissionPanelUsers(db) {
       for (const o of changes.get(u.id) || []) {
         if (o.allowed === 1) effective.add(o.permission);
         else if (o.allowed === 0) effective.delete(o.permission);
-        if (!!o.allowed !== !!o.role_has) exceptions[o.permission] = !!o.allowed;
+        exceptions[o.permission] = !!o.allowed;
       }
+      const everything = u.is_admin || (effective.has('administrator') && !u.is_bot && !u.is_guest);
       return {
         id: u.id, username: u.username, displayName: u.displayName, avatar: u.avatar,
-        avatarShape: u.avatar_shape || 'circle', isAdmin: !!u.is_admin,
-        roleIds: (roles.get(u.id) || []).map(r => r.role_id), permissions: u.is_admin ? ['*'] : [...effective], exceptions,
+        avatarShape: u.avatar_shape || 'circle', isAdmin: !!u.is_admin, isBot: !!u.is_bot, isGuest: !!u.is_guest,
+        roleIds: (roles.get(u.id) || []).map(r => r.role_id), permissions: everything ? ['*'] : [...effective], exceptions,
       };
     });
   });
 }
 
 function permissionPanel(db) {
-  return readRows(db, [() => rolesWithPermissions(db, true)], roles => {
-    // The grid can still show its Roles tab if the Users tab fails to load.
+  return readRows(db, [() => rolesWithPermissions(db)], roles => {
+    // The role menu can still show the roles if the people fail to load.
     function usersFailed(err) {
       console.error('get-perm-panel users error:', err);
       return { roles, users: [] };
@@ -147,18 +147,18 @@ function assignmentData(db, permissions, caller, callerCanServerWide) {
 }
 
 // Match getUserEffectiveLevel using the assignments already in the view.
-// Channel roles also apply in their subchannels, including custom ranks.
-function assignmentLevels(assignments, isAdmin) {
+// Channel roles also apply in their subchannels, as there.
+function assignmentLevels(assignments, isOwner) {
   let server;
   const byChannel = new Map();
   for (const role of assignments) {
-    const level = role.custom_level ?? role.level;
+    const { level } = role;
     if (role.channel_id != null) byChannel.set(role.channel_id, Math.max(level, byChannel.get(role.channel_id) ?? level));
     else if (role.scope === 'server') server = Math.max(level, server ?? level);
   }
-  server = isAdmin ? 100 : (server ?? 0);
+  server = isOwner ? OWNER_RANK : (server ?? 0);
   function inRoom(ch) {
-    if (isAdmin) return 100;
+    if (isOwner) return OWNER_RANK;
     return Math.max(server, byChannel.get(ch.id) ?? server, byChannel.get(ch.parentId) ?? server);
   }
   return { server, inRoom };
@@ -169,12 +169,12 @@ function assignmentMembers(db, caller, view, rolePerms) {
     SELECT id, username, COALESCE(display_name, username) AS "displayName", avatar, avatar_shape, is_admin
     FROM users WHERE id IN (${sharedUsers}) AND (COALESCE(is_admin, 0) = 0 OR id = ?) AND id != ?
     ORDER BY COALESCE(display_name, username)
-  `).all(caller.id, caller.id, caller.isAdmin ? -1 : caller.id);
+  `).all(caller.id, caller.id, caller.isOwner ? -1 : caller.id);
   const memberships = () => db.prepare(`
     SELECT user_id, channel_id FROM channel_members WHERE channel_id IN (${callerRooms}) ORDER BY user_id, channel_id
   `).all(caller.id);
   const assignments = () => db.prepare(`
-    SELECT ur.user_id, ur.role_id, ur.channel_id, ur.custom_level, r.scope, r.name, r.level, r.color, r.color2, r.color_shimmer
+    SELECT ur.user_id, ur.role_id, ur.channel_id, r.scope, r.name, r.level, r.color, r.color2, r.color_shimmer
     FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id IN (${sharedUsers})
     ORDER BY ur.user_id, ur.role_id, COALESCE(ur.channel_id, -1)
   `).all(caller.id);
@@ -191,18 +191,18 @@ function assignmentMembers(db, caller, view, rolePerms) {
     // on SQLite. The role list keeps its own display order.
     for (const [roleId, grants] of defaults) defaults.set(roleId, grants.map(p => p.permission).sort());
     const rooms = new Map(view.channels.map(c => [c.id, c]));
-    const callerLevels = assignmentLevels(held.get(caller.id) || [], caller.isAdmin);
+    const callerLevels = assignmentLevels(held.get(caller.id) || [], caller.isOwner);
     for (const member of people) {
       const memberRoles = held.get(member.id) || [];
       const memberLevels = assignmentLevels(memberRoles, member.is_admin);
-      if (!caller.isAdmin && memberLevels.server >= view.callerLevel) continue;
+      if (!caller.isOwner && memberLevels.server >= view.callerLevel) continue;
       const shared = (joined.get(member.id) || []).map(m => m.channel_id).filter(id =>
-        caller.isAdmin || callerLevels.inRoom(rooms.get(id)) > memberLevels.inRoom(rooms.get(id)));
-      if (!caller.isAdmin && !shared.length) continue;
+        caller.isOwner || callerLevels.inRoom(rooms.get(id)) > memberLevels.inRoom(rooms.get(id)));
+      if (!caller.isOwner && !shared.length) continue;
       // A role given twice in the same place is listed once, as before.
       const once = new Set();
       const distinct = memberRoles.filter(r => { const k = r.role_id + ':' + (r.channel_id ?? ''); return !once.has(k) && once.add(k); });
-      const currentRoles = distinct.map(({ user_id, scope, custom_level, ...role }) => {
+      const currentRoles = distinct.map(({ user_id, scope, ...role }) => {
         const effective = new Set(defaults.get(role.role_id));
         for (const o of custom.get(member.id) || []) {
           if (o.role_id !== role.role_id || o.channel_id !== role.channel_id) continue;
@@ -257,7 +257,7 @@ function registerRoleViews(socket, on, db, permissions) {
           await tx.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
           const account = await tx.prepare('SELECT is_admin FROM users WHERE id = ?').get(socket.user.id);
           if (!account) return { error: 'User not found' };
-          return read(tx, createAsyncPermissions(tx), { id: socket.user.id, isAdmin: !!account.is_admin }, data);
+          return read(tx, createAsyncPermissions(tx), { id: socket.user.id, isOwner: !!account.is_admin, isAdmin: await createAsyncPermissions(tx).isAdministrator(socket.user.id) }, data);
         }).then(reply, failed);
       }
       let result;
@@ -272,9 +272,12 @@ function registerRoleViews(socket, on, db, permissions) {
 
   view('get-channel-member-roles', (db, p, user, data) => {
     if (!data || typeof data !== 'object') return;
-    return readRows(db, [() => canManage(p, user)], allowed => {
-      if (!allowed) return { error: 'Only admins can view channel roles' };
-      const code = typeof data.code === 'string' ? data.code.trim() : '';
+    const code = typeof data.code === 'string' ? data.code.trim() : '';
+    // Whoever may give roles sees who holds which in the channels they are in.
+    const inIt = () => db.prepare(`SELECT 1 FROM channel_members cm JOIN channels c ON c.id = cm.channel_id
+      WHERE c.code = ? AND c.is_dm = 0 AND cm.user_id = ?`).get(code, user.id);
+    return readRows(db, [() => canManage(p, user), () => p.userHasPermission(user.id, 'promote_user'), inIt], (manages, promotes, member) => {
+      if (!manages && !(promotes && member)) return { error: 'You lack permission to see the roles in this channel' };
       if (!/^[a-f0-9]{8}$/i.test(code)) return { error: 'Invalid channel' };
       return channelMemberRoles(db, code);
     });

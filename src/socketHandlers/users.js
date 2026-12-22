@@ -65,9 +65,9 @@ module.exports = function register(socket, ctx) {
     // (#5482) A moderator-set display name holds. Otherwise the whole
     // Manage Display Names permission is decorative: the moderated user
     // renames themselves straight back and nothing has been moderated.
-    // Cleared when a moderator resets them to their username. Admins are
+    // Cleared when a moderator resets them to their username. The Owner is
     // never locked, so nobody can end up permanently stuck with a name.
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       const lock = profile.displayNameForUpdate(db, socket.user.id);
       if (lock && lock.display_name_locked) {
         return socket.emit('error-msg', 'A moderator set your display name, so you cannot change it yourself');
@@ -1154,14 +1154,14 @@ module.exports = function register(socket, ctx) {
     // (#5482) Renaming someone is a moderation action, so it respects rank the
     // same way kick, ban and mute do. Without this, anyone holding the
     // permission could rename the server owner.
-    if (!socket.user.isAdmin) {
+    if (!socket.user.isOwner) {
       if (target.is_admin) {
-        return socket.emit('error-msg', 'You cannot change an admin\'s display name');
+        return socket.emit('error-msg', 'You cannot change the Owner\'s display name');
       }
       const myLevel = getUserEffectiveLevel(socket.user.id);
       const targetLevel = getUserEffectiveLevel(targetId);
       if (targetLevel >= myLevel) {
-        return socket.emit('error-msg', 'You cannot change the display name of someone at or above your level');
+        return socket.emit('error-msg', 'You cannot change the display name of someone at or above your rank');
       }
     }
 

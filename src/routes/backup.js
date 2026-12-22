@@ -16,7 +16,7 @@ const storage = require('../storage');
 const { auditHttp } = require('../httpAudit');
 
 module.exports = function registerBackup(deps) {
-  const { app, verifyAdminFromDb, late } = deps;
+  const { app, verifyOwnerFromDb, late } = deps;
   // ── Admin: Server backup download (admin only) ──
   // Configurable per-section via ?include=channels,users,settings,messages,files
   // Backwards-compat: ?mode=structure → channels,users,settings ;
@@ -271,7 +271,7 @@ module.exports = function registerBackup(deps) {
     const token = req.headers.authorization?.split(' ')[1];
     const user = token ? verifyToken(token) : null;
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    if (!verifyAdminFromDb(user)) return res.status(403).json({ error: 'Admin only' });
+    if (!verifyOwnerFromDb(user)) return res.status(403).json({ error: 'Only the Owner can do this' });
     const purpose = req.body && req.body.purpose === 'auto-backup' ? 'auto-backup' : 'backup';
     const { getDb } = require('../database');
     const refusal = await checkAdminReauth(getDb(), user.id, { password: req.body?.password, code: req.body?.code, ip: req.ip });
@@ -287,7 +287,7 @@ module.exports = function registerBackup(deps) {
   app.get('/api/admin/backup', async (req, res) => {
     const entry = takeTicket(req.query.ticket, 'backup');
     if (!entry) return res.status(401).json({ error: 'This download link has expired. Start the backup again.' });
-    if (!verifyAdminFromDb({ id: entry.userId })) return res.status(403).json({ error: 'Admin only' });
+    if (!verifyOwnerFromDb({ id: entry.userId })) return res.status(403).json({ error: 'Only the Owner can do this' });
 
     // Resolve which sections to include
     let include = [];
@@ -336,7 +336,7 @@ module.exports = function registerBackup(deps) {
     const token = req.headers.authorization?.split(' ')[1];
     const user = token ? verifyToken(token) : null;
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    if (!verifyAdminFromDb(user)) return res.status(403).json({ error: 'Admin only' });
+    if (!verifyOwnerFromDb(user)) return res.status(403).json({ error: 'Only the Owner can do this' });
     // A restore can rewrite every account, so it asks for the password (and
     // two-factor code) again, sent as headers ahead of the upload.
     {

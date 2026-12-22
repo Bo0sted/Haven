@@ -157,11 +157,10 @@ test('gradient roles: saved, validated and carried to clients', async (t) => {
   });
 
   await t.test('duplicate carries the gradient', async () => {
-    // Duplicate in the role editor re-creates the role from its row; this is
-    // the payload it sends (app-roles.js).
-    const src = fs.readFileSync(path.join(ROOT, 'public/js/modules/app-roles.js'), 'utf8');
-    const dup = src.slice(src.indexOf("getElementById('duplicate-role-btn')?.addEventListener"));
-    assert.match(dup.slice(0, 1500), /color2: role\.color2 \|\| null,\s*shimmer: !!role\.color_shimmer,/);
+    // Duplicate in the role menu makes a new role from the copied one; this
+    // is the look it sends (app-role-menu.js).
+    const src = fs.readFileSync(path.join(ROOT, 'public/js/modules/app-role-menu.js'), 'utf8');
+    assert.match(src, /const look = \(r\) => \(\{[^}]*color2: r\.color2, shimmer: r\.shimmer,/);
 
     const orig = await roleById(A, rare.roleId);
     const copy = await ask(A, 'create-role', {

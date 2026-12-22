@@ -4,6 +4,7 @@
 // do: nothing at all once they are banned, and only channels they could open
 // themselves. Every path that looks a bot up by token or by channel applies
 // these, not only the main token lookup.
+const { isAdministrator } = require('./administrators');
 const { roleGateAllows } = require('./roleGate');
 
 // For queries that alias the webhooks table as `w`.
@@ -20,9 +21,9 @@ function isCreatorBanned(db, createdBy) {
 // is gone, or a bot with no creator on record, reaches nothing.
 function creatorCanReachChannel(db, createdBy, channel) {
   if (!createdBy || !channel || channel.is_dm) return false;
-  const creator = db.prepare('SELECT id, is_admin FROM users WHERE id = ?').get(createdBy);
+  const creator = db.prepare('SELECT id FROM users WHERE id = ?').get(createdBy);
   if (!creator || isCreatorBanned(db, creator.id)) return false;
-  if (creator.is_admin) return true;
+  if (isAdministrator(db, creator.id)) return true;
   if (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channel.id, creator.id)) return false;
   return roleGateAllows(db, creator.id, channel);
 }

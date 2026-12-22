@@ -7,20 +7,11 @@
 
 module.exports = function createRoleRefresh(ctx) {
   const {
-    io, db, state, userHasPermission, getUserEffectiveLevel,
+    io, db, state, userHasPermission, isOwner, isAdministrator, getUserEffectiveLevel,
     getUserPermissions, getUserGlobalPermissions, getUserRoles,
-    emitOnlineUsers, getEnrichedChannels, onRolesChanged
+    roleGateAllows, syncRoleGateMemberships, emitOnlineUsers, getEnrichedChannels, onRolesChanged, cutOff
   } = ctx;
 
-  // ── Helper: live-refresh for 'view_all_channels' ────────
-  // A role that grants view_all_channels changes what its holder can SEE, so
-  // push them a rebuilt channel list (joining the new rooms) the same way
-  // applyRoleChannelAccess does, instead of it only appearing on next login.
-  function roleGrantsSeeAll(roleId) {
-    return !!db.prepare(
-      "SELECT 1 FROM role_permissions WHERE role_id = ? AND permission = 'view_all_channels' AND allowed = 1"
-    ).get(roleId);
-  }
   function pushChannelList(userId) {
     for (const [, s] of io.sockets.sockets) {
       if (s.user && s.user.id === userId) {
@@ -50,15 +41,32 @@ module.exports = function createRoleRefresh(ctx) {
 
     db.prepare('DELETE FROM channel_members WHERE user_id = ? AND auto_all_channels = 1').run(userId);
 
-    // Leaving the rooms matters as much as the rows do: a socket still in
-    // channel:<code> keeps receiving live messages from a channel the user can
-    // no longer open.
-    for (const [, s] of io.sockets.sockets) {
-      if (s.user && s.user.id === userId) {
-        losing.forEach(ch => s.leave(`channel:${ch.code}`));
-        s.emit('channels-list', getEnrichedChannels(userId, s.user.isAdmin, (room) => s.join(room)));
-      }
-    }
+    // Leaving the rooms and calls matters as much as the rows do: a socket
+    // still in channel:<code> keeps receiving live messages from a channel
+    // the user can no longer open.
+    cutOff?.(userId, losing.map(ch => ch.code), 'You no longer have access to this channel');
+    pushChannelList(userId);
+  }
+
+  // Role-gated channels: a role change can open or close them for this user.
+  // Holding the required roles is membership (#5649), so the rows follow the
+  // roles; then leave the rooms they lost and push a fresh list either way.
+  function syncRoleGateRooms(userId) {
+    const gated = db.prepare('SELECT id, code, role_gate FROM channels WHERE role_gate IS NOT NULL').all();
+    if (!gated.length || isAdministrator(userId)) return;
+    try { syncRoleGateMemberships({ userId }); } catch (err) { console.error('role gate membership sync failed:', err.message); }
+    const lost = gated.filter(ch => !roleGateAllows(userId, ch)).map(ch => ch.code);
+    cutOff?.(userId, lost, 'This channel needs a role you do not hold');
+    pushChannelList(userId);
+  }
+
+  // Which channels someone is in follows what they may see: every channel
+  // while they hold View All Channels or Administrator, and out again of the
+  // ones that added once they do not.
+  function syncChannels(userId) {
+    if (userHasPermission(userId, 'view_all_channels')) pushChannelList(userId);
+    else syncSeeAllMemberships(userId);
+    syncRoleGateRooms(userId);
   }
 
   // ── Notify helper: push one user's recomputed role state to their sockets ──
@@ -67,21 +75,31 @@ module.exports = function createRoleRefresh(ctx) {
   // role they already hold (update-role / reset-roles-to-default).
   function pushUserRoleState(userId) {
     onRolesChanged?.(userId);
-    for (const [, s] of io.sockets.sockets) {
-      if (s.user && s.user.id === userId) {
-        s.user.roles = getUserRoles(userId);
-        s.user.effectiveLevel = getUserEffectiveLevel(userId);
-        s.emit('roles-updated', {
-          roles: s.user.roles,
-          effectiveLevel: s.user.effectiveLevel,
-          permissions: getUserPermissions(userId),
-          globalPermissions: getUserGlobalPermissions(userId)
-        });
-      }
+    const sockets = [...io.sockets.sockets.values()].filter(s => s.user && s.user.id === userId);
+    if (!sockets.length) return;
+    const now = {
+      roles: getUserRoles(userId),
+      effectiveLevel: getUserEffectiveLevel(userId),
+      isOwner: isOwner(userId),
+      isAdmin: isAdministrator(userId),
+    };
+    const permissions = getUserPermissions(userId), globalPermissions = getUserGlobalPermissions(userId);
+    for (const s of sockets) {
+      Object.assign(s.user, now);
+      // The admin-only live updates (secrets among them) follow the role.
+      if (now.isAdmin) s.join('admins'); else s.leave('admins');
+      s.emit('roles-updated', { ...now, permissions, globalPermissions });
     }
   }
 
-  // A role's permissions or level changed. Everyone online gets fresh member
+  // The order changed, so everyone's rank may have.
+  function refreshEveryone() {
+    const ids = new Set([...io.sockets.sockets.values()].filter(s => s.user && !s.user.isBot).map(s => s.user.id));
+    for (const id of ids) pushUserRoleState(id);
+    for (const [code] of state.channelUsers) emitOnlineUsers(code);
+  }
+
+  // A role's permissions or looks changed. Everyone online gets fresh member
   // lists (badges and ordering), and each holder of the roles gets their own
   // recomputed permission set: the payload-less roles-updated broadcast only
   // nudges open Role Management screens, so without this a moderator granted
@@ -91,14 +109,9 @@ module.exports = function createRoleRefresh(ctx) {
     for (const [code] of state.channelUsers) { emitOnlineUsers(code); }
     for (const roleId of roleIds) {
       const affected = db.prepare('SELECT DISTINCT user_id FROM user_roles WHERE role_id = ?').all(roleId);
-      for (const row of affected) pushUserRoleState(row.user_id);
-      // Granting view_all_channels grows every holder's visible channel set,
-      // so their lists are refreshed live, as assign-role does; losing it
-      // takes back the memberships it added.
-      if (roleGrantsSeeAll(roleId)) for (const row of affected) pushChannelList(row.user_id);
-      else for (const row of affected) syncSeeAllMemberships(row.user_id);
+      for (const row of affected) { pushUserRoleState(row.user_id); syncChannels(row.user_id); }
     }
   }
 
-  return { roleGrantsSeeAll, pushChannelList, syncSeeAllMemberships, pushUserRoleState, refreshRoleHolders };
+  return { pushChannelList, syncChannels, pushUserRoleState, refreshRoleHolders, refreshEveryone };
 };

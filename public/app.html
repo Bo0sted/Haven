@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Haven</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cG9seWdvbiBwb2ludHM9IjUwLDMgOTMsMjggOTMsNzIgNTAsOTcgNyw3MiA3LDI4IiBmaWxsPSJub25lIiBzdHJva2U9IiM2YjRmZGIiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjx0ZXh0IHg9IjUwIiB5PSI2MyIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkFyaWFsLEhlbHZldGljYSxzYW5zLXNlcmlmIiBmb250LXdlaWdodD0iYm9sZCIgZm9udC1zaXplPSIzOCIgZmlsbD0iIzZiNGZkYiIgb3BhY2l0eT0iMC45NSI+SDwvdGV4dD48L3N2Zz4=">
-  <link rel="stylesheet" href="/css/style.css?v=4.33.7928">
+  <link rel="stylesheet" href="/css/style.css?v=4.33.8000">
   <script src="/js/theme-compat.js?v=4.24.18"></script>
   <script src="/js/theme-init.js?v=4.27.771"></script>
 </head>
@@ -3396,12 +3396,12 @@
           </label>
           <small class="settings-hint" data-i18n="settings.admin.admin_pw_reset_hint">⚠️ When enabled, admins can reset any user's password to a one-time temp value. The user must change it on next login. Resetting a password also wipes that user's E2E DM history (their wrap key derives from the password). The fact that this is enabled is exposed via /api/public-config so users can see whether admins on this server have this power.</small>
           <div id="transfer-admin-row" style="display:none;margin-top:14px;padding-top:10px;border-top:1px dashed var(--border)">
-            <span style="font-weight:600">🔑 <span data-i18n="settings.admin.transfer_title">Hand the server to someone else</span></span>
-            <small class="settings-hint" style="display:block;margin:4px 0 6px" data-i18n="settings.admin.transfer_hint">Makes another member the admin, and you stop being one. You'll confirm with your password.</small>
+            <span style="font-weight:600">🔑 <span data-i18n="settings.admin.transfer_title">Transfer ownership</span></span>
+            <small class="settings-hint" style="display:block;margin:4px 0 6px" data-i18n="settings.admin.transfer_hint">Makes another member the Owner, and you stop being it. You'll confirm with your password.</small>
             <div style="display:flex;gap:8px;align-items:center">
               <input type="text" id="transfer-admin-member" class="settings-text-input" list="transfer-admin-members" autocomplete="off" data-i18n-placeholder="settings.admin.transfer_placeholder" placeholder="Member's name…" style="flex:1">
               <datalist id="transfer-admin-members"></datalist>
-              <button type="button" class="btn-sm btn-danger" id="transfer-admin-btn" data-i18n="settings.admin.transfer_btn">Transfer admin…</button>
+              <button type="button" class="btn-sm btn-danger" id="transfer-admin-btn" data-i18n="settings.admin.transfer_btn">Transfer ownership…</button>
             </div>
           </div>
         </div>
@@ -3409,9 +3409,9 @@
         <!-- Role Management (Admin only) -->
         <div class="admin-settings" id="section-roles" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
           <h5 class="settings-section-subtitle">👑 <span data-i18n="settings.admin.roles_title">Role Management</span></h5>
-          <small class="settings-hint" data-i18n="settings.admin.roles_hint">Roles decide who can do what. Open Permissions to set what each role can do, or to give someone a role.</small>
+          <small class="settings-hint" data-i18n="settings.admin.roles_hint">Roles decide who can do what, and their order decides who outranks whom. To give someone a role, open their profile.</small>
           <div style="margin-top:8px;display:flex;gap:6px">
-            <button class="btn-sm btn-accent" id="open-role-editor-btn">⚙️ <span data-i18n="settings.admin.manage_roles_btn">Permissions</span></button>
+            <button class="btn-sm btn-accent" id="open-role-editor-btn">⚙️ <span data-i18n="settings.admin.manage_roles_btn">Edit roles</span></button>
             <button class="btn-sm" id="post-role-menu-btn" data-i18n-title="settings.admin.role_menu.hint" title="Post a message people react to, or click, to give themselves a role">🎭 <span data-i18n="settings.admin.role_menu.post">Post a role menu</span></button>
             <button class="btn-sm" id="reset-roles-btn" data-i18n-title="settings.admin.reset_roles_title" title="Reset all roles to deployment defaults">🔄 <span data-i18n="settings.admin.reset_roles_btn">Reset to Default</span></button>
           </div>
@@ -3639,11 +3639,7 @@
               <input type="number" class="settings-number-input" id="automod-new-account-post-minutes" min="0" max="10080" step="1">
             </label>
             <small class="settings-hint" data-i18n="settings.admin.automod_post_wait_hint">0 turns this off. A new account cannot post messages, forum topics, thread replies, polls or files, or message anyone, until it is this old. Up to 10080 (one week). Members at or above the role level below are not held back. Guest accounts are always new, so with this on, guests can only read.</small>
-            <label class="select-row" style="margin-top:8px">
-              <span data-i18n="settings.admin.automod_exempt_level">Skip filtering at role level</span>
-              <input type="number" class="settings-number-input" id="automod-exempt-level" min="0" max="100" step="1">
-            </label>
-            <small class="settings-hint" data-i18n="settings.admin.automod_exempt_hint">Members at or above this level are never filtered. Admins are always exempt.</small>
+            <small class="settings-hint" data-i18n="settings.admin.automod_exempt_hint">To let someone past the filter, give one of their roles Skip Link Filter.</small>
             <label class="toggle-row" style="margin-top:8px"><span data-i18n="settings.admin.automod_scan_edits">Check message edits</span><input type="checkbox" id="automod-scan-edits"></label>
             <label class="toggle-row"><span data-i18n="settings.admin.automod_scan_dms">Check direct messages</span><input type="checkbox" id="automod-scan-dms"></label>
             <small class="settings-hint" data-i18n="settings.admin.automod_scan_dms_hint">Direct messages are end-to-end encrypted, so the server genuinely cannot read them and cannot block a DM as it is sent. Instead the check runs in the recipient's app after it decrypts: a link to a domain you have not allowed is shown as plain text with a warning rather than something clickable, and images from those domains are not loaded. Senders are warned before the message goes out. This relies on the recipient running an app that implements it, so treat it as a strong deterrent rather than a guarantee.</small>
@@ -4361,144 +4357,15 @@
   </div>
 
 
-  <!-- Permissions matrix -->
-  <div class="modal-overlay" id="perm-matrix-overlay" style="display:none">
-    <div class="modal modal-wide perm-matrix-modal">
-      <div class="perm-matrix-header">
-        <h3>👑 <span data-i18n="settings.admin.perm_matrix.title">Permissions</span></h3>
-        <div class="perm-view-toggle" role="tablist">
-          <button type="button" class="perm-view-btn is-active" id="perm-view-roles" data-i18n="settings.admin.perm_matrix.view_roles">Roles</button>
-          <button type="button" class="perm-view-btn" id="perm-view-users" data-i18n="settings.admin.perm_matrix.view_users">Users</button>
-        </div>
+  <!-- Role menu (app-role-menu.js) -->
+  <div class="modal-overlay" id="role-menu-overlay" style="display:none">
+    <div class="modal rm-modal" role="dialog" data-i18n-aria-label="roles_window.title" aria-label="Roles">
+      <div class="rm-top">
+        <h3 data-i18n="roles_window.title">Roles</h3>
+        <button type="button" class="settings-close-btn" data-do="close" data-i18n-title="modals.common.close" data-i18n-aria-label="modals.common.close" title="Close" aria-label="Close">&times;</button>
       </div>
-      <p class="muted-text perm-matrix-lead" id="perm-matrix-lead" data-i18n="settings.admin.perm_matrix.lead_roles">Set what each role can do. Everyone who holds a role gets what is ticked in its column.</p>
-      <div id="perm-roles-pane">
-        <div class="perm-matrix-toolbar">
-          <button type="button" class="btn-sm btn-accent" id="perm-add-role-btn">+ <span data-i18n="settings.admin.perm_matrix.add_role">Add role</span></button>
-        </div>
-        <div class="perm-matrix-scroll">
-          <table class="perm-matrix-table" id="perm-matrix-table"></table>
-        </div>
-      </div>
-      <div id="perm-users-pane" hidden>
-        <div class="perm-users-layout">
-          <div class="perm-users-side">
-            <input type="search" id="perm-user-search" class="settings-text-input" data-i18n-placeholder="settings.admin.perm_matrix.search_users" placeholder="Search members…">
-            <div id="perm-user-list" class="perm-user-list"></div>
-          </div>
-          <div id="perm-user-detail" class="perm-user-detail"></div>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="btn-sm" id="perm-open-classic-btn" data-i18n="settings.admin.perm_matrix.classic">More options</button>
-        <button type="button" class="btn-sm" id="perm-discard-btn" hidden data-i18n="settings.admin.perm_matrix.discard">Discard</button>
-        <button type="button" class="btn-sm btn-accent" id="perm-save-btn" disabled data-i18n="settings.admin.perm_matrix.save">Save changes</button>
-        <button type="button" class="btn-sm" id="close-perm-matrix-btn" data-i18n="modals.common.close">Close</button>
-      </div>
-    </div>
-  </div>
-
-
-  <!-- Role Management Modal -->
-  <div class="modal-overlay" id="role-modal" style="display:none">
-    <div class="modal modal-wide role-management-modal">
-      <h3>👑 <span data-i18n="modals.role_management.title">Role Management</span></h3>
-      <div class="role-editor-layout">
-        <div class="role-sidebar">
-          <div id="role-list-sidebar" class="role-list-sidebar"></div>
-          <button class="btn-sm btn-accent btn-full" id="create-role-btn" data-i18n="modals.role_management.new_role_btn" style="margin-top:8px;">+ New Role</button>
-        </div>
-        <div class="role-detail" id="role-detail-panel">
-          <p class="muted-text" style="padding:20px;text-align:center" data-i18n="modals.role_management.select_to_edit">Select a role to edit</p>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button class="btn-sm btn-accent" id="save-role-btn" data-i18n="modals.common.save" style="display:none">Save</button>
-        <button class="btn-sm" id="close-role-modal-btn" data-i18n="modals.common.close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Role Members Modal (assign/remove role directly from role detail) -->
-  <div class="modal-overlay" id="role-members-modal" style="display:none">
-    <div class="modal" style="width:460px;max-height:80vh;display:flex;flex-direction:column;gap:0">
-      <h3 style="margin-bottom:4px">👥 <span id="role-members-modal-title"></span></h3>
-      <p class="muted-text" style="font-size:0.75rem;margin-bottom:10px" data-i18n="modals.role_management.members_scope_hint">Server-wide assignment only. For channel-specific roles, use the Role Assignment menu in member management.</p>
-      <input type="text" id="role-members-search" class="settings-text-input" data-i18n-placeholder="modals.role_management.search_members" placeholder="Search members…" style="margin-bottom:10px;flex-shrink:0">
-      <div id="role-members-list" style="overflow-y:auto;flex:1;border:1px solid var(--border);border-radius:6px;min-height:100px"></div>
-      <div class="modal-actions" style="margin-top:12px;flex-shrink:0">
-        <button class="btn-sm" id="role-members-close-btn" data-i18n="modals.common.close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Assign Role Modal -->
-  <div class="modal-overlay" id="assign-role-modal" style="display:none">
-    <div class="modal" style="width:440px">
-      <h3>👑 <span data-i18n="modals.assign_role.title">Assign Role</span></h3>
-      <p id="assign-role-user-label" class="muted-text"></p>
-
-      <label class="assign-role-field-label" data-i18n="modals.assign_role.role_label">Roles</label>
-      <p class="assign-role-hint" data-i18n="modals.assign_role.role_hint_multi">A user may hold multiple roles. Their effective permissions are the union of every role they hold, and their displayed badge color comes from the highest role.</p>
-      <div id="assign-role-checkboxes" class="assign-role-checkboxes" role="group" data-i18n-aria-label="modals.assign_role.assignable_roles" aria-label="Assignable roles"></div>
-
-      <label class="assign-role-field-label" style="margin-top:10px" data-i18n="modals.assign_role.scope_label">Scope</label>
-      <p class="assign-role-hint" data-i18n="modals.assign_role.scope_hint">Server-wide applies to all channels. Channel-specific only applies within that channel.</p>
-      <select id="assign-role-scope" class="settings-select assign-role-select">
-        <option value="server" data-i18n="modals.assign_role.server_wide">Server-wide</option>
-      </select>
-
-      <div class="modal-actions">
-        <button class="btn-sm" id="cancel-assign-role-btn" data-i18n="modals.common.cancel">Cancel</button>
-        <button class="btn-sm btn-accent" id="confirm-assign-role-btn" data-i18n="modals.assign_role.assign_btn">Assign</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Centralized Role Assignment (3-pane) Modal -->
-  <div class="modal-overlay" id="role-assign-center-modal" style="display:none">
-    <div class="modal role-assign-center-box">
-      <h3>👑 <span data-i18n="modals.role_assign_center.title">Role Assignment</span></h3>
-      <p class="muted-text role-assign-center-subtitle" data-i18n="modals.role_assign_center.subtitle">Select a user, then a channel, then configure their role.</p>
-
-      <div class="rac-layout">
-        <!-- Left pane: Users -->
-        <div class="rac-pane rac-users-pane">
-          <div class="rac-pane-header">
-            <span class="rac-pane-title" data-i18n="modals.role_assign_center.users_pane">Users</span>
-            <input type="text" id="rac-user-search" class="rac-search" data-i18n-placeholder="modals.role_assign_center.search_users_placeholder" placeholder="Search users…">
-          </div>
-          <div class="rac-pane-list" id="rac-user-list"></div>
-        </div>
-
-        <!-- Center pane: Channels -->
-        <div class="rac-pane rac-channels-pane">
-          <div class="rac-pane-header">
-            <span class="rac-pane-title" data-i18n="modals.role_assign_center.channels_pane">Channels</span>
-          </div>
-          <div class="rac-pane-list" id="rac-channel-list">
-            <p class="rac-placeholder" data-i18n="modals.role_assign_center.select_user_hint">← Select a user</p>
-          </div>
-        </div>
-
-        <!-- Right pane: Role config -->
-        <div class="rac-pane rac-config-pane">
-          <div class="rac-pane-header">
-            <span class="rac-pane-title" data-i18n="modals.role_assign_center.config_pane">Role Configuration</span>
-          </div>
-          <div class="rac-config-body" id="rac-config-body">
-            <p class="rac-placeholder" data-i18n="modals.role_assign_center.select_channel_hint">← Select a channel</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-actions rac-footer">
-        <button class="btn-sm btn-accent" id="rac-manage-roles-btn" style="display:none" data-i18n-title="modals.role_assign_center.manage_roles_title" title="Open role management">⚙️ <span data-i18n="modals.role_assign_center.manage_roles_btn">Manage Roles</span></button>
-        <div class="rac-footer-right">
-          <button class="btn-sm" id="rac-cancel-btn" data-i18n="modals.common.cancel">Cancel</button>
-          <button class="btn-sm btn-accent" id="rac-save-btn" data-i18n="modals.role_assign_center.save_btn" disabled>Save Changes</button>
-        </div>
-      </div>
+      <div class="rm-body"><div class="rm-side" id="rm-side"></div><div class="rm-main" id="rm-main"></div></div>
+      <div class="rm-save" id="rm-save" hidden></div>
     </div>
   </div>
 
@@ -4974,8 +4841,8 @@
     <button class="channel-ctx-item" data-action="leave-channel">🚪 <span data-i18n="context_menu.channel.leave">Leave Channel</span></button>
     <button class="channel-ctx-item" data-action="hide-channel" style="display:none">🙈 <span data-i18n="context_menu.channel.hide">Hide Channel</span></button>
     <hr class="channel-ctx-sep rename-or-createSub">
-    <button class="channel-ctx-item mod-only" data-action="rename-channel">✏️ <span data-i18n="context_menu.channel.rename">Rename Channel</span></button>
-    <button class="channel-ctx-item mod-only" data-action="create-sub-channel">📁 <span data-i18n="context_menu.channel.create_sub">Create Sub-channel</span></button>
+    <button class="channel-ctx-item" data-action="rename-channel">✏️ <span data-i18n="context_menu.channel.rename">Rename Channel</span></button>
+    <button class="channel-ctx-item" data-action="create-sub-channel">📁 <span data-i18n="context_menu.channel.create_sub">Create Sub-channel</span></button>
     <hr class="channel-ctx-sep admin-only">
     <button class="channel-ctx-item" data-action="manage-channels" style="display:none">🗂️ <span data-i18n="context_menu.channel.manage_channels">Manage channels</span></button>
     <button class="channel-ctx-item" data-action="channel-settings" style="display:none">🛠️ <span data-i18n="context_menu.channel.settings">Channel settings</span> <span class="cfn-arrow">▶</span></button>
@@ -5508,18 +5375,10 @@
           </div>
         </div>
 
-        <!-- Right: Role Configuration -->
-        <div class="channel-roles-right">
-          <h4 class="channel-roles-section-title" data-i18n="modals.channel_roles.role_config_title">Role Configuration</h4>
-          <div class="channel-roles-role-list" id="channel-roles-role-list"></div>
-          <button class="btn-sm btn-accent btn-full" id="channel-roles-create-btn" data-i18n="modals.channel_roles.new_role_btn" style="margin-top:6px">+ New Role</button>
-          <div class="channel-roles-role-detail" id="channel-roles-role-detail">
-            <p class="muted-text" style="padding:12px;text-align:center;font-size:0.82rem" data-i18n="modals.channel_roles.select_to_configure">Select a role to configure</p>
-          </div>
-        </div>
       </div>
 
       <div class="modal-actions">
+        <button class="btn-sm" id="channel-roles-edit-btn">⚙️ <span data-i18n="roles_window.edit_roles_themselves">Edit the roles themselves</span></button>
         <button class="btn-sm btn-accent" id="channel-roles-done-btn" data-i18n="modals.common.done">Done</button>
       </div>
     </div>
@@ -5877,7 +5736,7 @@
   <script src="/js/notify-preview.js?v=4.31.0"></script>
   <script src="/js/message-links.js?v=4.31.0"></script>
   <script src="/js/bot-parts.js?v=4.33.7920"></script>
-  <script type="module" src="/js/app.js?v=4.33.7934"></script>
+  <script type="module" src="/js/app.js?v=4.33.8000"></script>
   <script src="/js/plugin-loader.js?v=4.31.3"></script>
   <script src="/js/modules/stream-debug.js?v=4.21.0"></script>
   <script src="/js/password-eye.js?v=4.21.0"></script>

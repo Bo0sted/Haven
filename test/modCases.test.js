@@ -100,7 +100,7 @@ test('nobody warns someone at or above their rank, an admin, or themselves; plai
 
 test('a revoked record stays in the history but its points drop off', async () => {
   const db = freshDb();
-  const admin = fakeSocket({ id: 1, isAdmin: true, displayName: 'admin' }, db);
+  const admin = fakeSocket({ id: 1, isAdmin: true, isOwner: true, displayName: 'admin' }, db);
   const { id } = await admin.call('warn-user', { userId: 3, reason: 'Spam', severity: 5 });
   assert.equal(modCases.points(db, 3), 5);
   assert.equal((await admin.call('revoke-mod-case', { id })).ok, true);

@@ -35,7 +35,6 @@ _openChannelCtxMenu(code, btnEl) {
   const ch = this.channels.find(c => c.code === code);
   const canManageSettings = isAdmin || !!(ch && ch.canManageSettings);
   const canManageSubs = isAdmin || !!(ch && ch.canManageSubs);
-  const isMod = isAdmin || this._canModerate();
   menu.querySelectorAll('.admin-only').forEach(el => {
     el.style.display = canManageChannels ? '' : 'none';
   });
@@ -74,9 +73,9 @@ _openChannelCtxMenu(code, btnEl) {
       deleteBtn.style.display = '';
     }
   }
-  menu.querySelectorAll('.mod-only').forEach(el => {
-    el.style.display = isMod ? '' : 'none';
-  });
+  // Giving roles in this channel, for the people who may give roles at all.
+  const rolesCtxBtn = menu.querySelector('[data-action="channel-roles"]');
+  if (rolesCtxBtn) rolesCtxBtn.style.display = (this._hasPerm('manage_roles') || this._hasPerm('promote_user')) ? '' : 'none';
   // Always reset the Channel Functions panel to closed when the menu opens
   const cfnPanel = document.getElementById('channel-functions-panel');
   if (cfnPanel) cfnPanel.style.display = 'none';
@@ -102,14 +101,10 @@ _openChannelCtxMenu(code, btnEl) {
     const canCreateSub = isAdmin || !!(ch && ch.canManageSubs);
     createSubBtn.style.display = (canCreateSub && ch && !ch.parent_channel_id) ? '' : 'none';
   }
-  // (#5424) The Rename action was only shown to moderators (effective level
-  // >= 25), so granting rename_channel / rename_sub_channel had no effect in
-  // the UI even though the server enforces exactly those permissions. Show it
-  // whenever the user actually holds the matching rename permission.
   const renameCtxBtn = menu.querySelector('[data-action="rename-channel"]');
   if (renameCtxBtn && ch) {
     const renamePerm = ch.parent_channel_id ? 'rename_sub_channel' : 'rename_channel';
-    const canRename = isMod || this._hasPerm(renamePerm);
+    const canRename = this._hasPerm(renamePerm);
     renameCtxBtn.style.display = canRename ? '' : 'none';
   }
   // Only display the divider when the "rename-channel" and/or "create-sub-channel" buttons are visible.
@@ -652,9 +647,9 @@ _openDmCtxMenu(code, anchorEl, mouseEvent) {
       });
     }
   }
-  // Only the server admin can delete a group for everyone in it (#5740).
+  // Only the Owner can delete a group for everyone in it (#5740).
   const groupDelAllBtn = menu.querySelector('[data-action="dm-group-delete-all"]');
-  if (groupDelAllBtn) groupDelAllBtn.style.display = isGroup && this.user?.isAdmin ? '' : 'none';
+  if (groupDelAllBtn) groupDelAllBtn.style.display = isGroup && this.user?.isOwner ? '' : 'none';
   // Show/hide "Mark as Read" based on unread count
   const markReadBtn = menu.querySelector('[data-action="dm-mark-read"]');
   if (markReadBtn) markReadBtn.style.display = (this.unreadCounts[code] > 0) ? '' : 'none';

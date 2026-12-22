@@ -19,7 +19,7 @@ async function channelMembers(db, channel, permissions) {
   if (!parseRoleGate(channel.role_gate)) return rows;
   const allowed = [];
   for (const row of rows) {
-    if (row.is_admin || await permissions.roleGateAllows(row.id, channel)) allowed.push(row);
+    if (await permissions.roleGateAllows(row.id, channel) || await permissions.isAdministrator(row.id)) allowed.push(row);
   }
   return allowed;
 }
@@ -134,8 +134,8 @@ function createPostgresPresence(io, db, permissions) {
     return queueStatus(user.id, async () => {
       if (next.statusText && !user.isAdmin) {
         const saved = await postingSettings(db);
-        const level = saved.automod_enabled === 'true' ? await permissions.getUserEffectiveLevel(user.id) : 0;
-        await checkText(db, next.statusText, user, saved, { surface: 'profile', effectiveLevel: level });
+        const exempt = saved.automod_enabled === 'true' && await permissions.userHasPermission(user.id, 'skip_link_filter');
+        await checkText(db, next.statusText, user, saved, { surface: 'profile', exempt });
       }
       const result = await updateStatus(db, user.id, next);
       if (!result.changes) return;

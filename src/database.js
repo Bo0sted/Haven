@@ -17,6 +17,7 @@ const { migrateForumVotes } = require('./forumVotes');
 const { migrateForumBlog } = require('./forumBlog');
 const { migrateMessageNsfw } = require('./messageNsfw');
 const { convertPermissionThresholds } = require('./permissionThresholds');
+const { convertRoleLevels, freeExceptionsFromRoles } = require('./roleOrder');
 const { migrateBadges } = require('./badges');
 const { installGuard: installProtectedGuard } = require('./protectedMessages');
 
@@ -475,7 +476,6 @@ function initDatabase() {
   // TURN server) and automod_ban_ip (shared/CGNAT addresses catch bystanders).
   insertSetting.run('automod_enabled', 'true');
   insertSetting.run('automod_link_mode', 'allowlist');        // 'off' | 'allowlist' | 'blocklist'
-  insertSetting.run('automod_link_exempt_level', '50');       // effective level that bypasses link filtering
   insertSetting.run('automod_link_min_account_hours', '24');  // accounts younger than this post no links at all
   insertSetting.run('automod_new_account_post_minutes', '0'); // accounts younger than this post nothing (#5742), off by default
   insertSetting.run('automod_scan_edits', 'true');            // otherwise: post clean, edit in the payload
@@ -1709,6 +1709,14 @@ function initDatabase() {
     if (converted) console.log(`[perms] Level-based permissions are now ticked on their roles (${converted} added)`);
   } catch (e) {
     console.error('[perms] Converting level-based permissions failed; roles keep only what is ticked on them:', e.message);
+  }
+
+  // ── Migration: role levels become the order of the role list ──
+  try {
+    freeExceptionsFromRoles(db);
+    convertRoleLevels(db);
+  } catch (e) {
+    console.error('[roles] Turning role levels into an order failed:', e.message);
   }
 
   // ── Migration: let SERVER_NAME through on existing installs (#5489) ──

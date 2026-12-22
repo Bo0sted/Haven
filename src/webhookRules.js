@@ -38,7 +38,7 @@ function applyWebhookRules(db, runtime, webhook, { content = '', extra = [], thr
   }
   const verdict = automod.checkText([content, ...textsIn(extra)].filter(Boolean).join('\n'), {
     userId: maker.id, isAdmin: false, createdAt: maker.created_at, surface: 'message', markdown: true,
-    effectiveLevel: runtime.getUserEffectiveLevel(maker.id, webhook.channel_id),
+    exempt: may('skip_link_filter'),
   });
   if (verdict && !verdict.ok) return { status: 403, error: verdict.message };
 

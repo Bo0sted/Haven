@@ -2,13 +2,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { sanitizeText, VALID_ROLE_PERMS, ADMIN_ONLY_PERMS, CHANNEL_NAME_RE, roleMenuContent, normalizeWordGroups, validEscalation } = require('./socketHandlers/helpers');
+const { sanitizeText, VALID_ROLE_PERMS, POWER_PERMS, CHANNEL_NAME_RE, roleMenuContent, normalizeWordGroups, validEscalation } = require('./socketHandlers/helpers');
 const { sniffImageType, stripImageBuffer } = require('./imageMetadata');
 const { isPortableEmoji, cleanEmojiName } = require('./builtinEmojis');
 const { generateUniqueChannelCode } = require('./channelRotation');
 const diskGuard = require('./diskGuard');
 const { STAGING_DIR } = require('./paths');
 const { MEMBER_PERMS, getAdminRoleId } = require('./roleDefaults');
+const { rankedIds, setRoleOrder } = require('./roleOrder');
 const { normalizeHost } = require('../public/js/automod-rules.js');
 const { BUILTIN_THEMES, isThemeFilename, parseThemeMetadata } = require('./themeMetadata');
 const memberDefaults = require('./memberDefaults');
@@ -59,12 +60,15 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const label = (v, max) => typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= max && LABEL_RE.test(v.trim());
 const jsonOf = (fn) => (v) => { try { const o = JSON.parse(v); return fn(o) ? JSON.stringify(o) : null; } catch { return null; } };
-const adminOnlyKeys = (o) => Object.keys(o).filter((k) => ADMIN_ONLY_PERMS.includes(k));
+// Handing over the server was a permission once. Older templates may name it.
+const LEFT_OUT = [...POWER_PERMS, 'transfer_admin'];
+const isKnownPerm = (p) => VALID_ROLE_PERMS.includes(p) || LEFT_OUT.includes(p);
+const adminOnlyKeys = (o) => Object.keys(o).filter((k) => LEFT_OUT.includes(k));
 // A threshold hands its permission to everyone at or above a level, so a
 // template never carries one for a permission only the admin may hand out.
 const thresholdsOf = (v) => {
-  const s = jsonOf((o) => isObj(o) && Object.entries(o).every(([k, n]) => VALID_ROLE_PERMS.includes(k) && Number.isInteger(n) && n >= 1 && n <= 100))(v);
-  return s && JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(s)).filter(([k]) => !ADMIN_ONLY_PERMS.includes(k))));
+  const s = jsonOf((o) => isObj(o) && Object.entries(o).every(([k, n]) => isKnownPerm(k) && Number.isInteger(n) && n >= 1 && n <= 100))(v);
+  return s && JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(s)).filter(([k]) => !LEFT_OUT.includes(k))));
 };
 const B = { t: 'bool' }, N = (lo, hi) => ({ t: 'int', lo, hi }), E = (...v) => ({ t: 'enum', v }), T = (max) => ({ t: 'text', max }), F = (fn) => ({ t: 'fn', fn });
 const SETTINGS = {
@@ -78,7 +82,7 @@ const SETTINGS = {
   channel_tag_sorts: F(jsonOf((o) => isObj(o) && Object.keys(o).length <= LIMITS.categories && Object.entries(o).every(([k, v]) => label(k, 40) && SORT_MODES.includes(v)))),
   permission_thresholds: F(thresholdsOf),
   channel_templates: F(jsonOf((o) => Array.isArray(o) && o.length <= 20 && o.every((x) => isObj(x) && label(x.name, 30) && isObj(x.fields) && Object.entries(x.fields).every(([k, v]) => typeof v === TEMPLATE_FIELDS[k] && (typeof v !== 'string' || (v.length <= 256 && LABEL_RE.test(v || ' '))) && (typeof v !== 'number' || (Number.isInteger(v) && v >= 0 && v <= 3600)))))),
-  automod_enabled: B, automod_link_mode: E('off', 'allowlist', 'blocklist'), automod_link_exempt_level: N(0, 100), automod_link_min_account_hours: N(0, 8760), automod_new_account_post_minutes: N(0, 10080),
+  automod_enabled: B, automod_link_mode: E('off', 'allowlist', 'blocklist'), automod_link_min_account_hours: N(0, 8760), automod_new_account_post_minutes: N(0, 10080),
   automod_scan_edits: B, automod_scan_profile: B, automod_scan_dms: B, automod_block_ip_urls: B, automod_block_punycode: B, automod_block_obfuscated: B,
   automod_preview_allowlist_only: B, automod_ban_ip: B, automod_escalation: F((v) => (validEscalation(v) ? v : null)), automod_words: F(normalizeWordGroups),
   default_theme: F((v) => (BUILTIN_THEMES.includes(v) || (v.startsWith('file:') && isThemeFilename(v.slice(5))) ? v : null)),
@@ -186,14 +190,14 @@ async function exportTemplate(db, opts = {}) {
   const perms = db.prepare('SELECT role_id, permission, allowed FROM role_permissions ORDER BY permission').all();
   const roles = await mapInOrder(roleRows, async (r) => {
     const allowed = perms.filter((p) => p.role_id === r.id && p.allowed && VALID_ROLE_PERMS.includes(p.permission)).map((p) => p.permission);
-    const adminOnly = allowed.filter((p) => ADMIN_ONLY_PERMS.includes(p));
+    const adminOnly = allowed.filter((p) => LEFT_OUT.includes(p));
     if (adminOnly.length) warnings.push(`Left out ${adminOnly.join(', ')} from role ${r.name}: templates never hand out admin-only permissions`);
     return {
       ref: roleRef.get(r.id), name: uniqueIn(roleNames, tidy(r.name, 30, 'Role'), 30), level: Math.min(99, Math.max(0, Math.round(Number(r.level) || 0))),
       scope: r.scope === 'channel' ? 'channel' : 'server', color: typeof r.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(r.color) ? r.color : null,
       autoAssign: !!r.auto_assign, linkChannelAccess: !!r.link_channel_access, icon: r.icon ? await addAsset(r.icon) : null,
       maxUploadMb: Number.isInteger(r.max_upload_mb) && r.max_upload_mb >= 1 && r.max_upload_mb <= 102400 ? r.max_upload_mb : null,
-      permissions: allowed.filter((p) => !ADMIN_ONLY_PERMS.includes(p)),
+      permissions: allowed.filter((p) => !LEFT_OUT.includes(p)),
       denied: perms.filter((p) => p.role_id === r.id && !p.allowed && VALID_ROLE_PERMS.includes(p.permission)).map((p) => p.permission),
     };
   });
@@ -342,15 +346,15 @@ function validateTemplate(input) {
   out.roles = c.list(input.roles, LIMITS.roles, 'roles').map((r, i) => {
     const at = `roles[${i}]`;
     if (!isObj(r)) return c.fail(at, 'expected an object');
-    const permsOf = (v, key) => [...new Set(c.list(v, 100, `${at}.${key}`).filter((p) => VALID_ROLE_PERMS.includes(p) || c.fail(`${at}.${key}`, `unknown permission ${String(p).slice(0, 40)}`)))];
+    const permsOf = (v, key) => [...new Set(c.list(v, 100, `${at}.${key}`).filter((p) => isKnownPerm(p) || c.fail(`${at}.${key}`, `unknown permission ${String(p).slice(0, 40)}`)))];
     const allowed = permsOf(r.permissions, 'permissions');
-    const adminOnly = allowed.filter((p) => ADMIN_ONLY_PERMS.includes(p));
-    if (adminOnly.length) warnings.push(`Left out ${adminOnly.join(', ')} from role ${String(r.name).slice(0, 30)}: only the server admin can hand those out`);
+    const adminOnly = allowed.filter((p) => LEFT_OUT.includes(p));
+    if (adminOnly.length) warnings.push(`Left out ${adminOnly.join(', ')} from role ${String(r.name).slice(0, 30)}: a template cannot hand those out`);
     return {
       ref: c.ref(r.ref, `${at}.ref`), name: c.name(r.name, 30, `${at}.name`), level: c.int(r.level, 0, 99, `${at}.level`, 25), scope: c.pick(r.scope, ['server', 'channel'], `${at}.scope`, 'server'),
       color: c.opt(r.color, (v) => (typeof v === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(v) ? v : c.fail(`${at}.color`, 'expected a colour like #3498db'))),
       autoAssign: c.flag(r.autoAssign, `${at}.autoAssign`, false), linkChannelAccess: c.flag(r.linkChannelAccess, `${at}.linkChannelAccess`, false),
-      icon: asset(r.icon, `${at}.icon`), maxUploadMb: c.int(r.maxUploadMb, 1, 102400, `${at}.maxUploadMb`, null), permissions: allowed.filter((p) => !ADMIN_ONLY_PERMS.includes(p)), denied: permsOf(r.denied, 'denied'),
+      icon: asset(r.icon, `${at}.icon`), maxUploadMb: c.int(r.maxUploadMb, 1, 102400, `${at}.maxUploadMb`, null), permissions: allowed.filter((p) => !LEFT_OUT.includes(p)), denied: permsOf(r.denied, 'denied').filter((p) => VALID_ROLE_PERMS.includes(p)),
     };
   }).filter(Boolean);
   out.channels = c.list(input.channels, LIMITS.channels, 'channels').map((ch, i) => {
@@ -438,11 +442,13 @@ function validateTemplate(input) {
   const srv = isObj(input.server) ? input.server : {};
   const settings = {};
   for (const [key, value] of Object.entries(isObj(srv.settings) ? srv.settings : {})) {
+    // From when a level skipped the link filter: kept for thresholdsToTicks.
+    if (key === 'automod_link_exempt_level') { if (/^\d{1,3}$/.test(value)) out.linkExemptLevel = +value; continue; }
     if (!SETTINGS[key]) { warnings.push(`Ignored setting ${key.slice(0, 60)}: templates cannot change it`); continue; }
     const v = checkSetting(key, value);
     v === null ? c.fail(`server.settings.${key}`, 'is not a valid value') : (settings[key] = v);
     const dropped = key === 'permission_thresholds' && v !== null ? adminOnlyKeys(JSON.parse(value)) : [];
-    if (dropped.length) warnings.push(`Left out the level thresholds for ${dropped.join(', ')}: only the server admin can hand those out`);
+    if (dropped.length) warnings.push(`Left out the level thresholds for ${dropped.join(', ')}: a template cannot hand those out`);
   }
   const refs = (v, at) => c.opt(v, (x) => c.list(x, LIMITS.channels, at).map((r) => chRef(r, at)).filter(Boolean));
   out.server = {
@@ -467,6 +473,8 @@ function summarizeTemplate(tpl) {
 function thresholdsToTicks(tpl) {
   let thresholds = {};
   try { thresholds = JSON.parse(tpl.server.settings.permission_thresholds || '{}') || {}; } catch { thresholds = {}; }
+  // What a level used to give by itself (src/roleOrder.js).
+  if (tpl.linkExemptLevel !== undefined) thresholds = { ...thresholds, skip_link_filter: tpl.linkExemptLevel, skip_slow_mode: 25 };
   for (const [perm, min] of Object.entries(isObj(thresholds) ? thresholds : {})) {
     if (!Number.isInteger(min)) continue;
     for (const role of tpl.roles) {
@@ -532,11 +540,8 @@ async function applyTemplate(db, tpl, opts = {}) {
     let autoRole = db.prepare('SELECT id FROM roles WHERE auto_assign = 1').get()?.id || null;
     // Roles people get without an admin choosing them (every new member, a
     // role menu, everyone who joins a channel) may only carry what the stock
-    // Member role has, sit below every level threshold and leave the upload
-    // cap alone, so a template cannot hand power to anyone who clicks.
-    const levels = (raw) => { try { const o = JSON.parse(raw || '{}'); return isObj(o) ? Object.values(o).filter(Number.isInteger) : []; } catch { return []; } };
-    const lowest = Math.min(...levels(db.prepare("SELECT value FROM server_settings WHERE key = 'permission_thresholds'").get()?.value), ...levels(tpl.server.settings.permission_thresholds));
-    const powerful = (level, perms, maxUploadMb) => level >= lowest || !!maxUploadMb || (level > 0 && perms.some((p) => !MEMBER_PERMS.includes(p)));
+    // Member role has and leave the upload cap alone, so a template cannot hand power to anyone who clicks.
+    const powerful = (level, perms, maxUploadMb) => !!maxUploadMb || (level > 0 && perms.some((p) => !MEMBER_PERMS.includes(p)));
     const powerfulRole = (id) => {
       const row = db.prepare('SELECT level, max_upload_mb FROM roles WHERE id = ?').get(id);
       return !row || powerful(row.level, db.prepare('SELECT permission FROM role_permissions WHERE role_id = ? AND allowed = 1').all(id).map((x) => x.permission), row.max_upload_mb);
@@ -549,6 +554,7 @@ async function applyTemplate(db, tpl, opts = {}) {
       try { (JSON.parse(row.data).roles || []).forEach((e) => handedOut.add(e.roleId)); } catch { /* a malformed menu offers no roles */ }
     }
     const adminRole = getAdminRoleId(db);
+    const toPlace = new Set();
     for (const role of tpl.roles) {
       const found = roleByName.get(role.name.toLowerCase());
       if (found && found === adminRole) {
@@ -569,15 +575,30 @@ async function applyTemplate(db, tpl, opts = {}) {
       if (role.autoAssign && tooMuch) warn(`${role.name} was not made the role new members get, because it carries more than the Member role has`);
       else if (role.autoAssign && !auto) warn(`${role.name} was not made the role new members get, because this server already has one`);
       if (auto) db.prepare('UPDATE roles SET auto_assign = 0 WHERE auto_assign = 1').run();
-      const vals = [role.level, role.scope, role.color, auto ? 1 : 0, role.linkChannelAccess ? 1 : 0, url(role.icon), role.maxUploadMb];
+      // A role that is already here keeps its place in the order.
+      const place = (found && role.level > 0 && db.prepare('SELECT level FROM roles WHERE id = ?').get(found).level) || 0;
+      const vals = [place, role.scope, role.color, auto ? 1 : 0, role.linkChannelAccess ? 1 : 0, url(role.icon), role.maxUploadMb];
       const id = found || db.prepare('INSERT INTO roles (name, level, scope, color, auto_assign, link_channel_access, icon, max_upload_mb) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(role.name, ...vals).lastInsertRowid;
       if (found) db.prepare('UPDATE roles SET name = ?, level = ?, scope = ?, color = ?, auto_assign = ?, link_channel_access = ?, icon = ?, max_upload_mb = ? WHERE id = ?').run(role.name, ...vals, found);
+      if (role.level > 0 && !place) toPlace.add(id);
       setPerms(id, role);
       r.rolePermissions[role.name] = { id, level: role.level, permissions: role.level > 0 ? role.permissions : [], denied: role.level > 0 ? role.denied : [] };
       roleId.set(role.ref, id);
       (found ? r.updated : r.created).roles.push(role.name);
       if (auto) autoRole = id;
     }
+    // New roles go where the template has them: right below the role above
+    // them there, else right above the one below, else at the bottom, with
+    // only the role everyone gets under them.
+    const inOrder = tpl.roles.filter((x) => x.level > 0).sort((a, b) => b.level - a.level).map((x) => roleId.get(x.ref));
+    const order = rankedIds(db).filter((id) => !toPlace.has(id));
+    inOrder.forEach((id, i) => {
+      if (!toPlace.has(id) || order.includes(id)) return;
+      const above = inOrder.slice(0, i).reverse().find((x) => order.includes(x)), below = inOrder.slice(i + 1).find((x) => order.includes(x));
+      const at = above ? order.indexOf(above) + 1 : order.indexOf(below || autoRole);
+      order.splice(at < 0 ? order.length : at, 0, id);
+    });
+    setRoleOrder(db, order);
     const tplRoles = new Set(tpl.roles.map((x) => x.name.toLowerCase()));
     r.extra.roles = existingRoles.filter((x) => !tplRoles.has(x.name.toLowerCase())).map((x) => x.name);
     const existing = db.prepare('SELECT id, name, parent_channel_id, position, show_welcome FROM channels WHERE is_dm = 0 ORDER BY position, id').all();
@@ -587,7 +608,7 @@ async function applyTemplate(db, tpl, opts = {}) {
     const addMember = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)');
     const newCode = () => generateUniqueChannelCode(db, () => crypto.randomBytes(4).toString('hex'));
     let pos = existing.reduce((m, x) => Math.max(m, x.position || 0), 0);
-    const order = new Map(tpl.channels.map((ch, i) => [ch.ref, i + 1]));
+    const channelOrder = new Map(tpl.channels.map((ch, i) => [ch.ref, i + 1]));
     for (const ch of [...tpl.channels.filter((x) => !x.parent), ...tpl.channels.filter((x) => x.parent)]) {
       const parentId = ch.parent ? chId.get(ch.parent) : null;
       const found = existing.find((x) => !matched.has(x.id) && x.name.toLowerCase() === ch.name.toLowerCase() && (x.parent_channel_id || null) === parentId);
@@ -600,7 +621,7 @@ async function applyTemplate(db, tpl, opts = {}) {
       if (!found && actorId) addMember.run(id, actorId);
       if (!found && !ch.private && !ch.roleGate) users.forEach((u) => addMember.run(id, u.id));
       const cols = {
-        name: ch.name, category: ch.category, parent_channel_id: parentId, topic: ch.topic, position: replace ? order.get(ch.ref) : ++pos,
+        name: ch.name, category: ch.category, parent_channel_id: parentId, topic: ch.topic, position: replace ? channelOrder.get(ch.ref) : ++pos,
         role_gate: ch.roleGate && ch.roleGate.roles.length ? JSON.stringify({ mode: ch.roleGate.mode, roles: ch.roleGate.roles.map((x) => roleId.get(x)) }) : null,
         default_role_id: ch.defaultRole && !powerfulRole(roleId.get(ch.defaultRole)) ? roleId.get(ch.defaultRole) : null, forum_tags: ch.forumTags && ch.forumTags.length ? JSON.stringify(ch.forumTags) : null,
         forum_layout: ch.forumLayout ? JSON.stringify({ ...ch.forumLayout, at: now }) : null, auto_delete_interval_hours: ch.autoDeleteMode === 'clear' ? ch.autoDeleteHours : null,

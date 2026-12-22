@@ -446,7 +446,7 @@ _appendThreadMessage(msg, opts = {}) {
   // keeps it: there it is a comment on the post's first picture (#5753).
   const toRoot = this._isThreadRootReply(msg);
   const replyHtml = msg.replyContext && !toRoot ? this._renderReplyBanner(msg.replyContext) : '';
-  const canDelete = msg.user_id === this.user.id || this.user.isAdmin || this._canModerate();
+  const canDelete = msg.user_id === this.user.id || this._canDeleteOthers();
   const canEdit = msg.user_id === this.user.id;
   const iconPair = (emoji, monoSvg) => `<span class="tb-icon tb-icon-emoji" aria-hidden="true">${emoji}</span><span class="tb-icon tb-icon-mono" aria-hidden="true">${monoSvg}</span>`;
   const iReact = iconPair('😀', '<svg class="thread-action-react-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-width="1.8"></circle><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8" stroke-width="1.8" stroke-linecap="round"></path><circle cx="9.2" cy="10.2" r="1" fill="currentColor" stroke="none"></circle><circle cx="14.8" cy="10.2" r="1" fill="currentColor" stroke="none"></circle></svg>');
@@ -458,7 +458,7 @@ _appendThreadMessage(msg, opts = {}) {
   const threadCoreToolbarBtns = `<button data-thread-action="react" title="${t('msg_toolbar.react')}" aria-label="${t('msg_toolbar.react')}">${iReact}</button><button data-thread-action="reply" title="${t('msg_toolbar.reply')}">${iReply}</button><button data-thread-action="quote" title="${t('msg_toolbar.quote')}">${iQuote}</button>`;
   let threadOverflowToolbarBtns = '';
   // NSFW mark (app-message-nsfw.js): your own reply, or anyone's you could delete.
-  if (canEdit || this.user.isAdmin || this._canModerate() || this._hasPerm?.('delete_message')) {
+  if (canEdit || this._canDeleteOthers()) {
     const iNsfw = iconPair('🔞', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" stroke-width="1.8" stroke-linejoin="round"></path><circle cx="12" cy="12" r="2.5" stroke-width="1.8"></circle><path d="M4 4l16 16" stroke-width="1.8" stroke-linecap="round"></path></svg>');
     threadOverflowToolbarBtns += msg.nsfw
       ? `<button data-thread-action="unnsfw" title="${t('msg_toolbar.unmark_nsfw')}">${iNsfw}</button>`

@@ -378,7 +378,7 @@ _renderAllMembers(members) {
     const rolesHtml = m.roles.map(r =>
       `<span class="aml-role-badge" style="border-color:${this._safeColor(r.color, '#888')};color:${this._safeColor(r.color, '#888')}">${this._roleNameHtml(r, r.name)}</span>`
     ).join('');
-    const adminBadge = m.isAdmin ? `<span class="aml-admin-badge">${t('settings.admin.badge_admin')}</span>` : '';
+    const adminBadge = m.isAdmin ? `<span class="aml-admin-badge">${t('settings.admin.badge_owner')}</span>` : '';
     const bannedBadge = m.banned ? `<span class="aml-banned-badge">${t('settings.admin.badge_banned')}</span>` : '';
     // Same colours as the member list: away and do not disturb show as such.
     // Staff are sent invisible members as they are (socketHandlers/admin.js,
@@ -422,7 +422,7 @@ _renderAllMembers(members) {
       btns += `<button class="aml-action-btn aml-btn-dm" data-uid="${m.id}" data-uname="${this._escapeHtml(m.displayName)}" title="${t('users.direct_message')}">💬</button>`;
       btns += `<button class="aml-action-btn aml-btn-nick" data-uid="${m.id}" data-uname="${this._escapeHtml(m.username)}" data-dname="${this._escapeHtml(m.displayName)}" title="${t('users.set_nickname')}">🏷️</button>`;
       if (perms.canPromote && !m.banned) {
-        btns += `<button class="aml-action-btn aml-btn-role" data-uid="${m.id}" data-uname="${this._escapeHtml(m.username)}" title="${t('users.gear_menu.assign_role')}">👑</button>`;
+        btns += `<button class="aml-action-btn aml-btn-role" data-uid="${m.id}" data-dname="${this._escapeHtml(m.displayName)}" title="${t('users.gear_menu.assign_role')}">👑</button>`;
       }
       if (perms.canBan) {
         btns += `<button class="aml-action-btn aml-btn-sessions" data-uid="${m.id}" data-uname="${this._escapeHtml(m.displayName)}" title="${this._escapeHtml(t('settings.admin.member_sessions_title', { name: m.displayName }))}">🖥️</button>`;
@@ -441,9 +441,9 @@ _renderAllMembers(members) {
         btns += `<button class="aml-action-btn aml-btn-delete" data-uid="${m.id}" data-uname="${this._escapeHtml(m.username)}" title="${t('settings.admin.delete_from_server_title')}">🗑️</button>`;
       }
       actionsHtml = `<div class="aml-actions">${btns}</div>`;
-    } else if (perms.isAdmin) {
-      // Only the admin may manage their own roles.
-      actionsHtml = `<div class="aml-actions"><button class="aml-action-btn aml-btn-role" data-uid="${m.id}" data-uname="${this._escapeHtml(m.username)}" title="${t('users.gear_menu.assign_role')}">👑</button></div>`;
+    } else if (this.user.isOwner) {
+      // Only the Owner may change their own roles.
+      actionsHtml = `<div class="aml-actions"><button class="aml-action-btn aml-btn-role" data-uid="${m.id}" data-dname="${this._escapeHtml(m.displayName)}" title="${t('users.gear_menu.assign_role')}">👑</button></div>`;
     }
 
     return `<div class="aml-member-row">
@@ -525,9 +525,7 @@ _bindMemberListActions(container) {
   container.querySelectorAll('.aml-btn-role').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const uid = parseInt(btn.dataset.uid);
-      document.getElementById('all-members-modal').style.display = 'none';
-      self._openRoleAssignCenter(uid);
+      self._openRolePicker(parseInt(btn.dataset.uid), btn.dataset.dname, btn);
     });
   });
 
@@ -1038,10 +1036,10 @@ _setupTransferAdminRow() {
   const btn = document.getElementById('transfer-admin-btn');
   const list = document.getElementById('transfer-admin-members');
   if (!row || !input || !btn || !list) return;
-  row.style.display = this.user?.isAdmin ? '' : 'none';
+  row.style.display = this.user?.isOwner ? '' : 'none';
   let members = [];
   const load = () => {
-    if (members.length || !this.user?.isAdmin) return;
+    if (members.length || !this.user?.isOwner) return;
     this.socket.emit('get-all-members', {}, (res) => {
       if (!res || res.error) return;
       members = (res.members || []).filter(m => m.id !== this.user.id && !m.banned);

@@ -151,8 +151,8 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
       // The topic is visible to everyone in the room, including any links.
       if (topic && !user.isAdmin) {
         const saved = await postingSettings(tx);
-        const level = saved.automod_enabled === 'true' ? await perms.getUserEffectiveLevel(user.id, room.id) : 0;
-        await checkText(tx, topic, user, saved, { surface: 'channel', effectiveLevel: level });
+        const exempt = saved.automod_enabled === 'true' && await perms.userHasPermission(user.id, 'skip_link_filter', room.id);
+        await checkText(tx, topic, user, saved, { surface: 'channel', exempt });
       }
       await updateRoomSettings(tx, room.id, { topic });
       return { audit: settingAudit('topic', topic), event: 'channel-topic-changed', payload: { topic } };

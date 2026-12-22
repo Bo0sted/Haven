@@ -77,12 +77,12 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
     this.socket.emit('get-user-profile', { userId: targetUserId });
   });
 
-  // Only the admin can open this menu on themselves, and all it offers them
-  // besides their profile is their own roles. The rest targets other people.
+  // An administrator opens this menu on themselves for their badges, and only
+  // the Owner may change their own roles. The rest targets other people.
   if (targetUserId === this.user?.id) {
-    addBtn(`👑 ${t('users.gear_menu.role_management')}`, () => {
+    if (this.user.isOwner) addBtn(`👑 ${t('roles_window.edit_roles')}`, () => {
       this._hideUserContextMenu();
-      this._openRoleAssignCenter(targetUserId);
+      this._openRolePicker(targetUserId, this._getNickname(targetUserId, targetUser?.displayName || targetName));
     });
     addBtn(`🏅 ${t('badges.menu')}`, () => {
       this._hideUserContextMenu();
@@ -130,10 +130,10 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
 
   // ── Moderation sections: same gating the old gear menu used ──
   const isAdmin = this.user.isAdmin;
-  const canMod = isAdmin || this._canModerate();
+  const canKick = this._hasPerm('kick_user');
+  const canMute = this._hasPerm('mute_user');
+  const canMod = canKick || canMute;
   const canPromote = this._hasPerm('promote_user');
-  // The server has always accepted ban_user; a moderator who holds it should
-  // see Ban even when below the level-25 _canModerate() threshold. (v3.43.0)
   const canBan = isAdmin || this._hasPerm('ban_user');
 
   // "Add to Channel" mirrors the invite filter but also skips sub-channels and
@@ -152,9 +152,9 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
   // ── Section 2: role / channel management ──
   if (canPromote || canAddToChannel || canBadge) {
     addDivider();
-    if (canPromote) addBtn(`👑 ${t('users.gear_menu.role_management')}`, () => {
+    if (canPromote) addBtn(`👑 ${t('roles_window.edit_roles')}`, () => {
       this._hideUserContextMenu();
-      this._openRoleAssignCenter(targetUserId);
+      this._openRolePicker(targetUserId, this._getNickname(targetUserId, targetUser?.displayName || targetName));
     });
     if (canBadge) addBtn(`🏅 ${t('badges.menu')}`, () => {
       this._hideUserContextMenu();
@@ -181,15 +181,15 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
   const canResetPassword = isAdmin && this.serverSettings?.admin_password_reset_enabled === 'true' && targetUserId !== this.user?.id;
   if (canMod || canBan || isAdmin) {
     addDivider();
-    if (canMod) addBtn(`👢 ${t('users.gear_menu.kick')}`, () => {
+    if (canKick) addBtn(`👢 ${t('users.gear_menu.kick')}`, () => {
       this._hideUserContextMenu();
       this._showAdminActionModal('kick', targetUserId, targetName);
     });
-    if (canMod) addBtn(`⏳ ${t('users.gear_menu.mute')}`, () => {
+    if (canMute) addBtn(`⏳ ${t('users.gear_menu.mute')}`, () => {
       this._hideUserContextMenu();
       this._showAdminActionModal('mute', targetUserId, targetName);
     });
-    if (canMod) addBtn(`⌛ ${t('users.gear_menu.unmute')}`, () => {
+    if (canMute) addBtn(`⌛ ${t('users.gear_menu.unmute')}`, () => {
       this._hideUserContextMenu();
       this.socket.emit('unmute-user', { userId: targetUserId });
     });
@@ -1007,9 +1007,9 @@ async _openActivitiesModal() {
   if (hasFlashGames && !this._flashAllInstalled) {
     const banner = document.createElement('div');
     banner.className = 'flash-install-banner';
-    // Only an admin can install them, so everyone else gets a note instead
+    // Only the Owner can install them, so everyone else gets a note instead
     // of a button that always fails.
-    const canInstall = !!this.user?.isAdmin;
+    const canInstall = !!this.user?.isOwner;
     banner.innerHTML = `
       <span>🎮 ${t('context.flash_not_installed')}</span>
       ${canInstall

@@ -15,8 +15,8 @@ function createPostgresProfiles({ io, db, permissions, presence, channelMembers,
   async function checkProfileText(db, permissions, user, text) {
     if (!text || user.isAdmin) return;
     const saved = await postingSettings(db);
-    const level = saved.automod_enabled === 'true' ? await permissions.getUserEffectiveLevel(user.id) : 0;
-    await checkText(db, text, user, saved, { surface: 'profile', effectiveLevel: level });
+    const exempt = saved.automod_enabled === 'true' && await permissions.userHasPermission(user.id, 'skip_link_filter');
+    await checkText(db, text, user, saved, { surface: 'profile', exempt });
   }
 
   return function register(socket, on, accessible) {

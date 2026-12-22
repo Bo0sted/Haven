@@ -8,7 +8,6 @@ const { utcStamp } = require('./helpers');
 const { groupHistoryFloor, groupHistoryFloorAsync } = require('../groupHistory');
 const forumUnread = require('../forumUnread');
 const { unreadMentionsQuery } = require('../mentionFilter');
-const automod = require('../automod');
 const { latestByChannelSql } = require('../db/readPositions');
 const createPermissions = require('./permissions');
 const createAsyncPermissions = require('./asyncPermissions');
@@ -53,7 +52,7 @@ function joinDefaultChannels(db, userId) {
   return targetRows.length;
 }
 
-module.exports = function createChannelLists({ db, userHasPermission, roleGateAllows, getUserEffectiveLevel = createPermissions(db).getUserEffectiveLevel }) {
+module.exports = function createChannelLists({ db, userHasPermission, roleGateAllows, isOwner = createPermissions(db).isOwner }) {
   function getChannelRows(userId, isAdmin) {
     // Holders of 'view_all_channels' (e.g. a server-wide Mod role) get the
     // same visibility treatment as the admin: every non-DM channel, with
@@ -61,10 +60,10 @@ module.exports = function createChannelLists({ db, userHasPermission, roleGateAl
     // was granted show up for them automatically instead of someone having
     // to add every mod to every new channel by hand.
     const seesAll = isAdmin || userHasPermission(userId, 'view_all_channels');
-    // Only auto-joins owed to the permission are marked. An admin's are not:
-    // admin is not a role that gets revoked in the same casual way, and their
-    // memberships should survive a permission cleanup. (#5512)
-    const autoJoin = seesAll && !isAdmin ? 1 : 0;
+    // Only auto-joins owed to a role are marked. The Owner's are not: owning
+    // the server is not revoked in the same casual way, and their memberships
+    // should survive a permission cleanup. (#5512)
+    const autoJoin = seesAll && !isOwner(userId) ? 1 : 0;
     let channels;
     if (seesAll) {
       channels = db.prepare(`
@@ -268,8 +267,8 @@ module.exports = function createChannelLists({ db, userHasPermission, roleGateAl
           // encrypted messages itself, and marked an admin's links blocked.
           try {
             ch.link_exempt_ids = db.prepare(`
-              SELECT u.id, u.is_admin FROM users u JOIN channel_members cm ON u.id = cm.user_id WHERE cm.channel_id = ?
-            `).all(ch.id).filter(m => automod.linkExempt({ isAdmin: !!m.is_admin, effectiveLevel: getUserEffectiveLevel(m.id) })).map(m => m.id);
+              SELECT u.id FROM users u JOIN channel_members cm ON u.id = cm.user_id WHERE cm.channel_id = ?
+            `).all(ch.id).filter(m => userHasPermission(m.id, 'skip_link_filter')).map(m => m.id);
           } catch (err) {
             // Nobody counted as exempt: links are checked as before.
             console.warn('[automod] DM exemption lookup failed:', err.message);
@@ -315,10 +314,10 @@ module.exports = function createChannelLists({ db, userHasPermission, roleGateAl
     // was granted show up for them automatically instead of someone having
     // to add every mod to every new channel by hand.
     const seesAll = isAdmin || await asyncPermissions.userHasPermission(userId, 'view_all_channels');
-    // Only auto-joins owed to the permission are marked. An admin's are not:
-    // admin is not a role that gets revoked in the same casual way, and their
-    // memberships should survive a permission cleanup. (#5512)
-    const autoJoin = seesAll && !isAdmin ? 1 : 0;
+    // Only auto-joins owed to a role are marked. The Owner's are not: owning
+    // the server is not revoked in the same casual way, and their memberships
+    // should survive a permission cleanup. (#5512)
+    const autoJoin = seesAll && !await asyncPermissions.isOwner(userId) ? 1 : 0;
     let channels;
     if (seesAll) {
       channels = await driver.prepare(`
@@ -565,11 +564,11 @@ module.exports = function createChannelLists({ db, userHasPermission, roleGateAl
           // encrypted messages itself, and marked an admin's links blocked.
           try {
             const members = await driver.prepare(`
-              SELECT u.id, u.is_admin FROM users u JOIN channel_members cm ON u.id = cm.user_id WHERE cm.channel_id = ?
+              SELECT u.id FROM users u JOIN channel_members cm ON u.id = cm.user_id WHERE cm.channel_id = ?
             `).all(ch.id);
             ch.link_exempt_ids = [];
             for (const m of members) {
-              if (automod.linkExempt({ isAdmin: !!m.is_admin, effectiveLevel: await asyncPermissions.getUserEffectiveLevel(m.id) })) ch.link_exempt_ids.push(m.id);
+              if (await asyncPermissions.userHasPermission(m.id, 'skip_link_filter')) ch.link_exempt_ids.push(m.id);
             }
           } catch (err) {
             // Nobody counted as exempt: links are checked as before.

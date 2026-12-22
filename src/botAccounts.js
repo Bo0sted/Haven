@@ -56,9 +56,9 @@ function access(db, actor, botId, userHasPermission) {
   const full = !!actor.isAdmin || !!userHasPermission(actor.id, 'manage_bots');
   if (!full && !isCreatorOf(db, bot, actor.id)) return null;
   // Whoever holds a bot's token acts with the bot's roles. So nobody but
-  // the admin manages a bot that outranks them, or one that is the admin:
+  // the Owner manages a bot that outranks them, or one that is the Owner:
   // a new token would hand them that rank.
-  if (!actor.isAdmin) {
+  if (!actor.isOwner) {
     if (bot.is_admin) return null;
     const { getUserEffectiveLevel } = createPermissions(db);
     if (getUserEffectiveLevel(bot.id) > getUserEffectiveLevel(actor.id)) return null;

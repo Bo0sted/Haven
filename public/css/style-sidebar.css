@@ -823,51 +823,6 @@
 .channel-item.private-channel.active .channel-name,
 .channel-item.private-channel.active .channel-hash { opacity: 1; }
 
-/* ── Role channel access panel ─── */
-.role-channel-access-section {
-  margin-top: 1rem;
-  border-top: 1px solid var(--border);
-  padding-top: 0.75rem;
-}
-.role-channel-access-section h5 { margin: 0 0 0.5rem; }
-.role-channel-access-list {
-  max-height: 16.25rem;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-secondary);
-  padding: 0.25rem 0;
-}
-.rca-channel-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.75rem;
-  font-size: 0.8125rem;
-}
-.rca-channel-row:hover { background: var(--bg-hover); }
-.rca-channel-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-.rca-channel-name.rca-sub { padding-left: 1rem; opacity: 0.85; }
-.rca-channel-row label {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 0.6875rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.rca-reapply-btn {
-  margin-top: 0.5rem;
-  font-size: 0.75rem;
-}
-
 /* ── Main Content ──────────────────────────────────────── */
 
 .main {

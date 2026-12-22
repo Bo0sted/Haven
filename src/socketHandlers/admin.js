@@ -168,7 +168,7 @@ module.exports = function register(socket, ctx) {
       'oidc_create_users', 'oidc_button_label',
       'referrer_policy', // Referrer-Policy header, admin-configurable under Settings → Security
       // (v3.42.0) Auto-moderation + voice privacy
-      'automod_enabled', 'automod_link_mode', 'automod_link_exempt_level',
+      'automod_enabled', 'automod_link_mode',
       'automod_link_min_account_hours', 'automod_new_account_post_minutes', 'automod_scan_edits', 'automod_scan_profile',
       'automod_scan_dms', 'automod_block_ip_urls', 'automod_block_punycode',
       'automod_block_obfuscated', 'automod_preview_allowlist_only', 'automod_escalation',
@@ -215,13 +215,6 @@ module.exports = function register(socket, ctx) {
     if (key === 'member_list_needs_permission' && !['true', 'false'].includes(value)) return;
     if (key === 'unicode_emoji_auto_update' && !['true', 'false'].includes(value)) return;
     if (key === 'automod_link_mode' && !['off', 'allowlist', 'blocklist'].includes(value)) return;
-    if (key === 'automod_link_exempt_level') {
-      const n = parseInt(value); if (isNaN(n) || n < 0 || n > 100) return;
-      // Staff at or above the exempt level are left alone by auto-mod. Someone
-      // who is not the admin may not raise it past their own level: set to
-      // 100, it let auto-mod mute or ban the staff above them.
-      if (!socket.user.isAdmin && n > getUserEffectiveLevel(socket.user.id)) return;
-    }
     if (key === 'automod_link_min_account_hours') { const n = parseInt(value); if (isNaN(n) || n < 0 || n > 8760) return; }
     if (key === 'automod_new_account_post_minutes') { const n = parseInt(value, 10); if (!Number.isInteger(n) || n < 0 || n > 10080 || String(n) !== String(value).trim()) return; }
     if (key === 'audit_events_channel' && value && !/^[a-f0-9]{8}$/i.test(value)) return;
@@ -279,16 +272,14 @@ module.exports = function register(socket, ctx) {
       const rid = parseInt(value, 10);
       const role = isNaN(rid) ? null : db.prepare('SELECT id, level FROM roles WHERE id = ?').get(rid);
       if (!role) return;
-      // Everyone who creates a channel gets this role in it. Someone who is
-      // not the admin may only pick one they could hand out themselves: below
-      // their level, and nothing they do not hold. Pointed at the Admin role,
-      // it gave every channel creator level 99 in their channel.
-      if (!socket.user.isAdmin) {
+      // Everyone who creates a channel gets this role in it, so it has to be
+      // one whoever picks it could hand out themselves: below them in the role
+      // order, with nothing on it they do not hold.
+      if (!socket.user.isOwner) {
         if (role.level >= getUserEffectiveLevel(socket.user.id)) return;
         const mine = new Set(ctx.getUserGlobalPermissions(socket.user.id));
         const perms = db.prepare('SELECT permission FROM role_permissions WHERE role_id = ? AND allowed = 1').all(rid).map(r => r.permission);
-        const adminOnly = ['transfer_admin', 'manage_roles', 'manage_server', 'delete_channel', 'view_all_channels'];
-        if (perms.some(p => adminOnly.includes(p) || !(mine.has('*') || mine.has(p)))) return;
+        if (!mine.has('*') && perms.some(p => !mine.has(p))) return;
       }
     }
 
@@ -364,8 +355,8 @@ module.exports = function register(socket, ctx) {
     // (#12) OIDC. The issuer must be an absolute https URL; anything else is
     // either a typo or an attempt to point discovery somewhere it shouldn't go.
     // Whoever sets the identity provider decides who can sign in as whom,
-    // so these are the admin's alone, like the voice relay.
-    if (key.startsWith('oidc_') && !socket.user.isAdmin) return socket.emit('error-msg', 'Only the server admin can change single sign-on.');
+    // so these are the Owner's alone: they could be used to sign in as them.
+    if (key.startsWith('oidc_') && !socket.user.isOwner) return socket.emit('error-msg', 'Only the Owner can change single sign-on.');
     if (key === 'oidc_enabled' && !['0', '1'].includes(value)) return;
     if (key === 'oidc_create_users' && !['0', '1'].includes(value)) return;
     if (key === 'oidc_issuer_url' && value) {
@@ -438,11 +429,11 @@ module.exports = function register(socket, ctx) {
     if (key === 'welcome_message') { if (value.length > 500) return; }
     if (key === 'welcome_attach_avatar' && !['true', 'false'].includes(value)) return;
     // The login page's look (#5819). Custom CSS reaches every visitor before
-    // they sign in, so it is the admin's alone.
+    // they sign in, the Owner too, so it is the Owner's alone.
     if ((key === 'login_show_icon' || key === 'login_show_banner') && !['true', 'false'].includes(value)) return;
     if (key === 'login_message' && value.length > 500) return;
     if (key === 'login_css') {
-      if (!socket.user.isAdmin) return socket.emit('error-msg', 'Only the server admin can change the login page CSS.');
+      if (!socket.user.isOwner) return socket.emit('error-msg', 'Only the Owner can change the login page CSS.');
       if (value.length > 20000) return socket.emit('error-msg', 'The login page CSS can be up to 20,000 characters.');
     }
     if (key === 'server_code') return; // managed via generate/rotate events
@@ -632,7 +623,7 @@ module.exports = function register(socket, ctx) {
   // progress to the admins as it goes.
   socket.on('voice-relay-install', async (_data, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};
-    if (!socket.user.isAdmin) return reply({ error: 'Only the server admin can install the voice relay.' });
+    if (!socket.user.isOwner) return reply({ error: 'Only the Owner can install the voice relay.' });
     if (!state.voiceRelay) return reply({ error: 'Voice relay unavailable' });
     io.to('admins').emit('voice-relay-status', state.voiceRelay.status());
     const result = await state.voiceRelay.install((line) => io.to('admins').emit('voice-relay-install-progress', { line }));
@@ -1021,9 +1012,10 @@ module.exports = function register(socket, ctx) {
     return ctx.roleGateAllows(socket.user.id, ch);
   };
   // Someone else's bot: seen, never its token or callback secret, and not
-  // changed (where it sends messages, with what secret) except by the admin
-  // or its creator.
-  const ownsBot = (webhook) => socket.user.isAdmin || webhook.created_by === socket.user.id;
+  // changed (where it sends messages, with what secret) except by its creator
+  // or an administrator ranked above them: a bot acts with its creator's rank.
+  const ownsBot = (webhook) => webhook.created_by === socket.user.id
+    || (socket.user.isAdmin && (!webhook.created_by || getUserEffectiveLevel(webhook.created_by) < getUserEffectiveLevel(socket.user.id)));
   const visibleWebhookRows = rows => rows
     .filter(webhook => socket.user.isAdmin || canBotChannel(webhook.channel_id))
     .map(webhook => ownsBot(webhook) ? webhook : { ...webhook, token: null, callback_secret: null });
@@ -1135,7 +1127,7 @@ module.exports = function register(socket, ctx) {
     if (!webhookId || isNaN(webhookId)) return;
     const _delWh = db.prepare('SELECT channel_id, created_by FROM webhooks WHERE id = ?').get(webhookId);
     if (!_delWh || !canBotChannel(_delWh.channel_id)) return socket.emit('error-msg', 'Webhook not found');
-    if (!ownsBot(_delWh)) return socket.emit('error-msg', 'Only the person who made this bot, or the admin, can delete it');
+    if (!ownsBot(_delWh)) return socket.emit('error-msg', 'Only the person who made this bot, or an administrator above them, can delete it');
 
     revokeBotVoiceAccess?.(webhookId, 'Webhook was deleted');
     const _delName = db.prepare('SELECT name FROM webhooks WHERE id = ?').get(webhookId)?.name || null;
@@ -1171,7 +1163,7 @@ module.exports = function register(socket, ctx) {
 
     const wh = db.prepare('SELECT is_active, channel_id, created_by FROM webhooks WHERE id = ?').get(webhookId);
     if (!wh || !canBotChannel(wh.channel_id)) return socket.emit('error-msg', 'Webhook not found');
-    if (!ownsBot(wh)) return socket.emit('error-msg', 'Only the person who made this bot, or the admin, can turn it on or off');
+    if (!ownsBot(wh)) return socket.emit('error-msg', 'Only the person who made this bot, or an administrator above them, can turn it on or off');
     const newState = wh.is_active ? 0 : 1;
     db.prepare('UPDATE webhooks SET is_active = ? WHERE id = ?').run(newState, webhookId);
     auditAdmin('webhook_update', db.prepare('SELECT name FROM webhooks WHERE id = ?').get(webhookId)?.name || null, { active: !!newState });
@@ -1206,7 +1198,7 @@ module.exports = function register(socket, ctx) {
     if (data.can_use_voice !== undefined && !socket.user.isAdmin) {
       return socket.emit('error-msg', 'Only admins can change a bot\'s voice permission');
     }
-    if (!ownsBot(wh)) return socket.emit('error-msg', 'Only the person who made this bot, or the admin, can change it');
+    if (!ownsBot(wh)) return socket.emit('error-msg', 'Only the person who made this bot, or an administrator above them, can change it');
 
     if (data.channel_id !== undefined) {
       const requestedChannelId = parseInt(data.channel_id);
@@ -1572,6 +1564,7 @@ module.exports = function register(socket, ctx) {
     const target = db.prepare('SELECT id, username, password_version, totp_secret, totp_enabled FROM users WHERE id = ?').get(userId);
     if (!target) return cb({ error: 'User not found' });
     if (target.id === socket.user.id) return cb({ error: 'Use Settings → Account to change your own password' });
+    if (getUserEffectiveLevel(target.id) >= getUserEffectiveLevel(socket.user.id)) return cb({ error: 'You can only do that for people ranked below you' });
 
     // MFA gate (#5300 hardening): admin reset is a powerful escalation path
     // (admin learns user's new login secret), so we require the target to

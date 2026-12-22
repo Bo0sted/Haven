@@ -11,12 +11,12 @@ const { verifyToken } = require('../auth');
 const serverTemplate = require('../serverTemplate');
 
 module.exports = function registerServerTemplate(deps) {
-  const { app, verifyAdminFromDb, uploadLimiter, uploadDiskGuard, THEMES_DIR, late } = deps;
+  const { app, verifyOwnerFromDb, uploadLimiter, uploadDiskGuard, THEMES_DIR, late } = deps;
   const pendingTemplates = new Map();
   const templateAdmin = (req, res) => {
     const token = req.headers.authorization?.split(' ')[1];
     const user = token ? verifyToken(token) : null;
-    return user && verifyAdminFromDb(user) ? user : (res.status(403).json({ error: 'Admin only' }), null);
+    return user && verifyOwnerFromDb(user) ? user : (res.status(403).json({ error: 'Only the Owner can do this' }), null);
   };
   const templateOptions = (body) => ({ mode: body.mode === 'replace' ? 'replace' : 'merge', posts: body.posts !== false, webhooks: body.webhooks !== false, joinMembers: body.joinMembers !== false });
   const templateUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: serverTemplate.LIMITS.bytes, files: 1, fields: 4 } }).single('template');
@@ -91,6 +91,7 @@ module.exports = function registerServerTemplate(deps) {
       // Holders of a role the template created or changed get their new
       // permissions now, as when a role is edited in Settings.
       runtime.refreshRoleHolders(Object.values(report.rolePermissions).map((x) => x.id));
+      runtime.refreshEveryone();
       late.io.except('bot-sockets').emit('roles-updated');
       // Each changed setting goes out live and sets off, and is logged, just
       // as if it had been saved on the settings screen.

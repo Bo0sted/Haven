@@ -2,6 +2,8 @@
 const roleGate = require('../roleGate');
 const nameColor = require('../nameColor');
 const { parseRoleGate } = roleGate;
+const { OWNER_RANK } = require('../roleOrder');
+const administrators = require('../administrators');
 
 // A failed read of the per-user overrides (user_role_perms) means an explicit
 // deny cannot be ruled out, so callers fail closed. The read runs on every
@@ -29,12 +31,19 @@ module.exports = function createPermissions(db) {
     return [channelId];
   }
 
+  function isOwner(userId) {
+    return !!(db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId))?.is_admin;
+  }
+
+  // Passes every permission check (src/administrators.js).
+  const isAdministrator = (userId) => administrators.isAdministrator(db, userId);
+
+  // Someone's rank: the place of their highest role (src/roleOrder.js).
   function getUserEffectiveLevel(userId, channelId = null) {
-    const user = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return 100;
+    if (isOwner(userId)) return OWNER_RANK;
 
     const serverRole = db.prepare(`
-      SELECT MAX(COALESCE(ur.custom_level, r.level)) as maxLevel FROM roles r
+      SELECT MAX(r.level) as maxLevel FROM roles r
       JOIN user_roles ur ON r.id = ur.role_id
       WHERE ur.user_id = ? AND r.scope = 'server' AND ur.channel_id IS NULL
     `).get(userId);
@@ -45,7 +54,7 @@ module.exports = function createPermissions(db) {
       if (chain.length > 0) {
         const placeholders = chain.map(() => '?').join(',');
         const channelRole = db.prepare(`
-          SELECT MAX(COALESCE(ur.custom_level, r.level)) as maxLevel FROM roles r
+          SELECT MAX(r.level) as maxLevel FROM roles r
           JOIN user_roles ur ON r.id = ur.role_id
           WHERE ur.user_id = ? AND ur.channel_id IN (${placeholders})
         `).get(userId, ...chain);
@@ -58,8 +67,8 @@ module.exports = function createPermissions(db) {
   }
 
   function userHasPermission(userId, permission, channelId = null) {
-    const user = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return true;
+    if (isAdministrator(userId)) return true;
+    if (permission === 'administrator') return false;
 
     // Check per-user permission overrides first (explicit deny takes priority).
     // (#5433) Overrides written by a channel-scoped role assignment carry that
@@ -116,8 +125,7 @@ module.exports = function createPermissions(db) {
   }
 
   function getUserPermissions(userId) {
-    const user = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return ['*'];
+    if (isAdministrator(userId)) return ['*'];
     const rows = db.prepare(`
       SELECT DISTINCT rp.permission FROM role_permissions rp
       JOIN roles r ON rp.role_id = r.id
@@ -159,13 +167,12 @@ module.exports = function createPermissions(db) {
   // click would be denied server-side. This variant excludes any
   // channel-scoped role assignment or override (channel_id IS NULL only).
   function getUserGlobalPermissions(userId) {
-    const user = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return ['*'];
+    if (isAdministrator(userId)) return ['*'];
     const rows = db.prepare(`
       SELECT DISTINCT rp.permission FROM role_permissions rp
       JOIN roles r ON rp.role_id = r.id
       JOIN user_roles ur ON r.id = ur.role_id
-      WHERE ur.user_id = ? AND rp.allowed = 1 AND ur.channel_id IS NULL
+      WHERE ur.user_id = ? AND rp.allowed = 1 AND ur.channel_id IS NULL AND r.scope = 'server'
     `).all(userId);
     const perms = rows.map(r => r.permission);
 
@@ -218,7 +225,7 @@ module.exports = function createPermissions(db) {
   function getUserAllRoles(userId, channelId = null) {
     // Dedupe by role.id for display purposes: if a user holds the same
     // role in multiple channels (or both server-wide and a channel), we
-    // surface it once with the highest effective level. Channel scope is
+    // surface it once. Channel scope is
     // not meaningful in chat/tooltip/profile-card surfaces; permission
     // checks use getUserEffectiveLevel/getUserPermissions, which correctly
     // walk every assignment row independently. (Without this dedupe,
@@ -231,7 +238,7 @@ module.exports = function createPermissions(db) {
     };
 
     const serverRows = db.prepare(`
-      SELECT r.id, r.name, COALESCE(ur.custom_level, r.level) as level,
+      SELECT r.id, r.name, r.level,
              r.color, r.color2, r.color_shimmer, r.icon, r.transparent, r.scope, ur.channel_id
       FROM roles r JOIN user_roles ur ON r.id = ur.role_id
       WHERE ur.user_id = ? AND ur.channel_id IS NULL
@@ -243,7 +250,7 @@ module.exports = function createPermissions(db) {
       if (chain.length > 0) {
         const placeholders = chain.map(() => '?').join(',');
         const chRows = db.prepare(`
-          SELECT r.id, r.name, COALESCE(ur.custom_level, r.level) as level,
+          SELECT r.id, r.name, r.level,
                  r.color, r.color2, r.color_shimmer, r.icon, r.transparent, r.scope, ur.channel_id
           FROM roles r JOIN user_roles ur ON r.id = ur.role_id
           WHERE ur.user_id = ? AND ur.channel_id IN (${placeholders})
@@ -276,7 +283,7 @@ module.exports = function createPermissions(db) {
   // and out of the rooms. Pass channelId or userId to narrow it.
   // Guests get only the channels the admin opened to them, and a banned
   // account is put in nothing.
-  const GATE_USERS = 'SELECT id, is_admin, is_guest, EXISTS (SELECT 1 FROM bans b WHERE b.user_id = users.id) AS banned FROM users';
+  const GATE_USERS = 'SELECT id, is_guest, EXISTS (SELECT 1 FROM bans b WHERE b.user_id = users.id) AS banned FROM users';
   function syncRoleGateMemberships({ channelId = null, userId = null } = {}) {
     const chans = channelId
       ? db.prepare('SELECT id, code, role_gate FROM channels WHERE id = ? AND is_dm = 0').all(channelId)
@@ -288,11 +295,13 @@ module.exports = function createPermissions(db) {
     const ins = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id, via_role_gate) VALUES (?, ?, 1)');
     const del = db.prepare('DELETE FROM channel_members WHERE channel_id = ? AND user_id = ? AND via_role_gate = 1');
     const changes = [];
+    // Someone who passes every gate keeps their place until they no longer do.
+    const passAll = administrators.administratorIds(db);
     const run = db.transaction(() => {
       for (const ch of chans) {
         const gate = parseRoleGate(ch.role_gate);
         for (const u of users) {
-          if (u.is_admin) continue;
+          if (passAll.has(u.id)) continue;
           if (gate && !u.is_guest && !u.banned && roleGateAllows(u.id, ch)) {
             if (ins.run(ch.id, u.id).changes) changes.push({ userId: u.id, channelId: ch.id, code: ch.code, joined: true });
           } else if (del.run(ch.id, u.id).changes) {
@@ -320,7 +329,7 @@ module.exports = function createPermissions(db) {
   }
 
   return {
-    getChannelRoleChain, getUserEffectiveLevel,
+    getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator,
     userHasPermission, getUserPermissions, getUserGlobalPermissions, getUserRoles,
     getUserHighestRole, getUserAllRoles,
     parseRoleGate, roleGateAllows, getUserUploadMb, syncRoleGateMemberships

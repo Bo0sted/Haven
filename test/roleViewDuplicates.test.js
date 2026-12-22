@@ -9,7 +9,7 @@ const { registerRoleViews } = require('../src/socketHandlers/roleViews');
 test('duplicate role rows are listed once', async () => {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, avatar TEXT, avatar_shape TEXT, is_admin INTEGER DEFAULT 0);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, avatar TEXT, avatar_shape TEXT, is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0, is_guest INTEGER DEFAULT 0);
     CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, code TEXT, parent_channel_id INTEGER, position INTEGER, is_dm INTEGER DEFAULT 0);
     CREATE TABLE channel_members (channel_id INTEGER, user_id INTEGER);
     CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, level INTEGER, scope TEXT, color TEXT, color2 TEXT, color_shimmer INTEGER);
@@ -24,7 +24,7 @@ test('duplicate role rows are listed once', async () => {
     INSERT INTO user_roles VALUES (2, 5, NULL, NULL), (2, 5, NULL, NULL), (2, 5, 10, NULL);
   `);
   const handlers = {};
-  const socket = { user: { id: 1, isAdmin: true }, emit() {} };
+  const socket = { user: { id: 1, isAdmin: true, isOwner: true }, emit() {} };
   const on = (event, fn) => { handlers[event] = fn; };
   const perms = { userHasPermission: () => true, getUserEffectiveLevel: () => 100, getUserPermissions: () => ['*'] };
   registerRoleViews(socket, on, db, perms);

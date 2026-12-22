@@ -1,7 +1,7 @@
 /**
  * New accounts wait before posting (#5742): an Auto-Mod setting that holds
  * back every kind of post from an account younger than N minutes, with
- * admins, members at the exempt role level and DMs with yourself let through.
+ * admins, members with Skip Link Filter and DMs with yourself let through.
  *
  * Boots its own Haven server on a scratch port and data dir.
  */
@@ -165,11 +165,12 @@ test('new accounts wait before posting', async (t) => {
     assert.ok((await say(O, 'oldie talks')).posted, 'a two hour old account posts');
   });
 
-  await t.test('members at the exempt level are not held back', async () => {
-    await setSetting(A, 'automod_link_exempt_level', '0');
+  await t.test('members with Skip Link Filter are not held back', async () => {
+    const skip = (allowed) => new Promise((r) => A.emit('set-user-server-perm', { userId: newbie.user.id, permission: 'skip_link_filter', allowed }, r));
+    assert.ok((await skip(true)).success);
     assert.ok((await say(N, 'exempt now')).posted, 'exempt member posts');
-    await setSetting(A, 'automod_link_exempt_level', '50');
-    assert.ok((await say(N, 'not exempt again')).refused, 'refused again once the level is back');
+    assert.ok((await skip(null)).success);
+    assert.ok((await say(N, 'not exempt again')).refused, 'refused again once it is taken back');
   });
 
   await t.test('out of range values are not saved', async () => {

@@ -3,6 +3,8 @@
 // Async readers for the converted channel list. Legacy write handlers keep
 // permissions.js synchronous so their checks and writes do not gain a yield.
 const { parseRoleGate } = require('../roleGate');
+const { OWNER_RANK } = require('../roleOrder');
+const administrators = require('../administrators');
 
 // A failed read of the per-user overrides (user_role_perms) means an explicit
 // deny cannot be ruled out, so callers fail closed. The read runs on every
@@ -29,12 +31,21 @@ module.exports = function createAsyncPermissions(db) {
     return [channelId];
   }
 
+  async function isOwner(userId) {
+    return !!(await db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId))?.is_admin;
+  }
+
+  // Passes every permission check (src/administrators.js).
+  async function isAdministrator(userId) {
+    return !!await db.prepare(administrators.ONE).get(userId);
+  }
+
+  // Someone's rank: the place of their highest role (src/roleOrder.js).
   async function getUserEffectiveLevel(userId, channelId = null) {
-    const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return 100;
+    if (await isOwner(userId)) return OWNER_RANK;
 
     const serverRole = await db.prepare(`
-      SELECT MAX(COALESCE(ur.custom_level, r.level)) as "maxLevel" FROM roles r
+      SELECT MAX(r.level) as "maxLevel" FROM roles r
       JOIN user_roles ur ON r.id = ur.role_id
       WHERE ur.user_id = ? AND r.scope = 'server' AND ur.channel_id IS NULL
     `).get(userId);
@@ -45,7 +56,7 @@ module.exports = function createAsyncPermissions(db) {
       if (chain.length > 0) {
         const placeholders = chain.map(() => '?').join(',');
         const channelRole = await db.prepare(`
-          SELECT MAX(COALESCE(ur.custom_level, r.level)) as "maxLevel" FROM roles r
+          SELECT MAX(r.level) as "maxLevel" FROM roles r
           JOIN user_roles ur ON r.id = ur.role_id
           WHERE ur.user_id = ? AND ur.channel_id IN (${placeholders})
         `).get(userId, ...chain);
@@ -58,8 +69,8 @@ module.exports = function createAsyncPermissions(db) {
   }
 
   async function userHasPermission(userId, permission, channelId = null) {
-    const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return true;
+    if (await isAdministrator(userId)) return true;
+    if (permission === 'administrator') return false;
 
     // Check per-user permission overrides first (explicit deny takes priority).
     // (#5433) Overrides written by a channel-scoped role assignment carry that
@@ -116,8 +127,7 @@ module.exports = function createAsyncPermissions(db) {
   }
 
   async function getUserPermissions(userId) {
-    const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return ['*'];
+    if (await isAdministrator(userId)) return ['*'];
     const rows = await db.prepare(`
       SELECT DISTINCT rp.permission FROM role_permissions rp
       JOIN roles r ON rp.role_id = r.id
@@ -159,13 +169,12 @@ module.exports = function createAsyncPermissions(db) {
   // click would be denied server-side. This variant excludes any
   // channel-scoped role assignment or override (channel_id IS NULL only).
   async function getUserGlobalPermissions(userId) {
-    const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (user && user.is_admin) return ['*'];
+    if (await isAdministrator(userId)) return ['*'];
     const rows = await db.prepare(`
       SELECT DISTINCT rp.permission FROM role_permissions rp
       JOIN roles r ON rp.role_id = r.id
       JOIN user_roles ur ON r.id = ur.role_id
-      WHERE ur.user_id = ? AND rp.allowed = 1 AND ur.channel_id IS NULL
+      WHERE ur.user_id = ? AND rp.allowed = 1 AND ur.channel_id IS NULL AND r.scope = 'server'
     `).all(userId);
     const perms = rows.map(r => r.permission);
 
@@ -221,6 +230,6 @@ module.exports = function createAsyncPermissions(db) {
     return gate.mode === 'all' ? gate.roles.every(r => held.has(r)) : gate.roles.some(r => held.has(r));
   }
 
-  return { userHasPermission, roleGateAllows, getChannelRoleChain, getUserEffectiveLevel, getUserPermissions,
+  return { isOwner, isAdministrator, userHasPermission, roleGateAllows, getChannelRoleChain, getUserEffectiveLevel, getUserPermissions,
     getUserGlobalPermissions, getUserRoles, getUserUploadMb };
 };

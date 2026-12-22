@@ -38,7 +38,7 @@ module.exports = function registerModerationReview(socket, ctx, on = socket.on.b
     const userId = data.userId;
     if (!isInt(userId)) return;
     if (userId === socket.user.id) return message("You can't mute yourself");
-    if (!access.isAdmin && (yield access.level(userId)) >= (yield access.level(socket.user.id))) {
+    if (!access.isOwner && (yield access.level(userId)) >= (yield access.level(socket.user.id))) {
       return message("You can't mute a user with equal or higher rank");
     }
     const target = yield memberName(tx, userId, true);
@@ -65,9 +65,9 @@ module.exports = function registerModerationReview(socket, ctx, on = socket.on.b
     if (!(yield* access.can('mute_user'))) return message("You don't have permission to unmute users");
     const userId = data.userId;
     if (!isInt(userId)) return;
-    if (!access.isAdmin && userId === socket.user.id) return message("You can't unmute yourself");
+    if (!access.isOwner && userId === socket.user.id) return message("You can't unmute yourself");
     const target = yield memberName(tx, userId, true);
-    if (!access.isAdmin) {
+    if (!access.isOwner) {
       const myLevel = yield access.level(socket.user.id);
       const placers = yield tx.prepare(`SELECT DISTINCT muted_by FROM mutes WHERE user_id = ? AND expires_at > ${utcNow(tx)}`).all(userId);
       for (const { muted_by: by } of placers) {
@@ -93,7 +93,7 @@ module.exports = function registerModerationReview(socket, ctx, on = socket.on.b
     if (!(yield* access.can('ban_user'))) return message("You don't have permission to unban users");
     const userId = data.userId;
     if (!isInt(userId)) return;
-    if (!access.isAdmin) {
+    if (!access.isOwner) {
       const existing = yield tx.prepare('SELECT banned_by FROM bans WHERE user_id = ?').get(userId);
       if (existing && existing.banned_by !== socket.user.id) {
         const banner = yield tx.prepare('SELECT is_admin FROM users WHERE id = ?').get(existing.banned_by);

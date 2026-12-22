@@ -90,7 +90,7 @@ module.exports = function register(socket, ctx) {
     if (socket.user.isAdmin) return null;
     const row = db.prepare('SELECT slow_mode_interval FROM channels WHERE id = ?').get(channelId);
     if (!row || !(row.slow_mode_interval > 0)) return null;
-    if (getUserEffectiveLevel(socket.user.id, channelId) >= 25) return null;
+    if (userHasPermission(socket.user.id, 'skip_slow_mode', channelId)) return null;
     const key = `slow:${socket.user.id}:${channelId}`;
     const now = Date.now();
     const waitMs = row.slow_mode_interval * 1000;
@@ -1450,7 +1450,7 @@ module.exports = function register(socket, ctx) {
     const _mediaOnly = mediaGroup.isMediaOnly(_media) || (channel.is_dm && data.encrypted === true);
     const _lastCounted = slowModeTracker.get(`slow:${socket.user.id}:${channel.id}`) || 0;
     const _bundledOk = data.bundled === true && _mediaOnly && Date.now() - _lastCounted < 60000;
-    if (channel.slow_mode_interval > 0 && !socket.user.isAdmin && getUserEffectiveLevel(socket.user.id, channel.id) < 25 && !_bundledOk) {
+    if (channel.slow_mode_interval > 0 && !socket.user.isAdmin && !userHasPermission(socket.user.id, 'skip_slow_mode', channel.id) && !_bundledOk) {
       const slowKey = `slow:${socket.user.id}:${channel.id}`;
       const now = Date.now();
       const lastSent = slowModeTracker.get(slowKey) || 0;
@@ -2130,7 +2130,7 @@ module.exports = function register(socket, ctx) {
   function scheduledSlowWait(userId, channelId) {
     const row = db.prepare('SELECT slow_mode_interval FROM channels WHERE id = ?').get(channelId);
     if (!row || !(row.slow_mode_interval > 0)) return 0;
-    if (db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId)?.is_admin || getUserEffectiveLevel(userId, channelId) >= 25) return 0;
+    if (userHasPermission(userId, 'skip_slow_mode', channelId)) return 0;
     return (slowModeTracker.get(`slow:${userId}:${channelId}`) || 0) + row.slow_mode_interval * 1000 - Date.now();
   }
 
@@ -2155,7 +2155,7 @@ module.exports = function register(socket, ctx) {
             continue;
           }
           db.prepare('DELETE FROM scheduled_messages WHERE id = ?').run(row.id);
-          const author = db.prepare('SELECT id, username, display_name, avatar, avatar_shape, border, border_transform, animate_profile, is_admin FROM users WHERE id = ?').get(row.user_id);
+          const author = db.prepare('SELECT id, username, display_name, avatar, avatar_shape, border, border_transform, animate_profile FROM users WHERE id = ?').get(row.user_id);
           const member = db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(row.channel_id, row.user_id);
           if (!author || !member) continue;
           // The rules at the moment it goes out, not when it was queued: a
@@ -2166,11 +2166,12 @@ module.exports = function register(socket, ctx) {
           if (activeMuteNotice(author.id)) continue;
           const chNow = db.prepare('SELECT id, read_only, text_enabled, media_enabled, role_gate FROM channels WHERE id = ?').get(row.channel_id);
           if (!chNow) continue;
+          const passes = ctx.isAdministrator(author.id);
           const media = mediaGroup.hasMedia(row.content);
           if (chNow.text_enabled === 0 && !(media && mediaGroup.isMediaOnly(row.content))) continue;
-          if (media && chNow.media_enabled === 0 && !author.is_admin) continue;
-          if (!author.is_admin && chNow.read_only === 1 && !userHasPermission(author.id, 'read_only_override', chNow.id)) continue;
-          if (!author.is_admin && !ctx.roleGateAllows(author.id, chNow)) continue;
+          if (media && chNow.media_enabled === 0 && !passes) continue;
+          if (!passes && chNow.read_only === 1 && !userHasPermission(author.id, 'read_only_override', chNow.id)) continue;
+          if (!passes && !ctx.roleGateAllows(author.id, chNow)) continue;
           // A scheduled "@silent" message goes out silent too.
           const sched = takeSilent(row.content);
           const sendContent = pingSafe(sched.content, author.id, chNow.id);
@@ -2513,9 +2514,9 @@ module.exports = function register(socket, ctx) {
       if (toCh.read_only === 1 && !userHasPermission(socket.user.id, 'read_only_override', toCh.id)) {
         return cb({ error: 'That channel is read-only' });
       }
-      const muted = activeMuteNotice(socket.user.id);
-      if (muted) return cb({ error: muted });
     }
+    const muted = activeMuteNotice(socket.user.id);
+    if (muted) return cb({ error: muted });
 
     // A thread comes along with its message; the rules are in moveMessages.js.
     let result;

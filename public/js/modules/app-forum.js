@@ -56,7 +56,7 @@ _forumPrefs(code) {
 },
 
 _forumParseView(v) { return v === 'gallery' || v === 'feed' ? v : 'list'; },
-_forumCanSelect() { return !!(this.user?.isAdmin || this._canModerate?.() || this._hasPerm?.('move_messages')); },
+_forumCanSelect() { return !!this._hasPerm?.('move_messages'); },
 // Whoever can change the channel's settings can set and lock its layout.
 _forumCanManage() {
   return !!(this.user?.isAdmin || (this._hasPerm && this._hasPerm('manage_channel_settings')));
@@ -445,7 +445,7 @@ _showForumTopicContextMenu(e, msg) {
   const canPin = !!(this.user?.isAdmin || this._hasPerm('pin_message'));
   const canArchive = !!(this.user?.isAdmin || this._hasPerm('archive_messages'));
   const canShareLink = !!this._canShareChannelLink?.(this.currentChannel);
-  const canDelete = !!(isOwn || this.user?.isAdmin || this._canModerate?.() || this._hasPerm('delete_message'));
+  const canDelete = !!(isOwn || this._canDeleteOthers?.());
   const item = (action, icon, label, cls = '') => `<button class="channel-ctx-item${cls}" data-action="${action}">${icon} <span>${label}</span></button>`;
   const items = [item('open', '🗂️', t('forum.open_topic'))];
   items.push(msg.thread && msg.thread.muted ? item('unmute-topic', '🔔', t('forum.unmute_topic')) : item('mute-topic', '🔕', t('forum.mute_topic')));
@@ -738,7 +738,7 @@ _openForumComposer(existing = null, draft = null) {
     : (canEditBody ? `<label class="forum-field"><span>${t('forum.body')}</span><textarea id="forum-post-body" rows="6" maxlength="${maxChars}">${this._escapeHtml(existing.content || '')}</textarea></label>${attachRow}` : '');
   // Deleting a topic from here too: a gallery card is nearly all picture, and
   // right-clicking the picture gets the image menu, not the topic's (#5690).
-  const canDelete = !!(existing && this.user && (existing.user_id === this.user.id || this.user.isAdmin || this._canModerate?.() || this._hasPerm?.('delete_message')));
+  const canDelete = !!(existing && this.user && (existing.user_id === this.user.id || this._canDeleteOthers?.()));
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.id = 'forum-post-modal';

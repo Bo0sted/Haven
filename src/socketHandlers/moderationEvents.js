@@ -14,11 +14,12 @@ function createModerationEvents(socket, ctx, on) {
       const reply = body => () => done(body);
       function* run(tx) {
         const permissions = pg ? createPermissions(tx) : ctx;
-        let isAdmin = socket.user.isAdmin;
+        let { isOwner, isAdmin } = socket.user;
         if (pg) {
           const actor = yield tx.prepare('SELECT is_admin FROM users WHERE id = ?').get(socket.user.id);
           if (!actor) return;
-          isAdmin = !!actor.is_admin;
+          isOwner = !!actor.is_admin;
+          isAdmin = yield permissions.isAdministrator(socket.user.id);
         }
         // A history response asks about overlapping grants for the view and
         // its buttons. Reuse answers from this transaction's snapshot.
@@ -36,7 +37,7 @@ function createModerationEvents(socket, ctx, on) {
           }
           return false;
         }
-        const access = { isAdmin, can, level: id => permissions.getUserEffectiveLevel(id) };
+        const access = { isOwner, isAdmin, can, level: id => permissions.getUserEffectiveLevel(id) };
         return yield* work(tx, access, data, reply);
       }
       const finish = effect => effect?.();

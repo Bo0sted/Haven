@@ -113,7 +113,7 @@ test('IP bans stop short of locking out staff', async () => {
 
   // An address the admin has used is off limits to a moderator.
   writeDb('INSERT INTO user_ips (user_id, ip) VALUES (?, ?)', admin.user.id, '198.51.100.7');
-  assert.match(await tryBan(M, '198.51.100.0/24'), /admin/);
+  assert.match(await tryBan(M, '198.51.100.0/24'), /Owner/);
   // And to the admin too, since it is their own.
   assert.match(await tryBan(A, '198.51.100.7'), /you use|your own/);
 

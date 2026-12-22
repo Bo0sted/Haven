@@ -191,7 +191,7 @@ _showBotAccount(botId) {
     const username = $('ba-creator-name').value.trim();
     if (username) emit('add-bot-creator', { username });
   });
-  $('ba-roles')?.addEventListener('click', () => this._openRoleAssignCenter(bot.id));
+  $('ba-roles')?.addEventListener('click', (e) => this._openRolePicker(bot.id, bot.name, e.currentTarget));
   $('ba-delete')?.addEventListener('click', async () => {
     const msg = bot.hasMessages ? 'bot_accounts.delete_confirm_posts' : 'bot_accounts.delete_confirm';
     if (!await this._confirm(t(msg, { name: bot.name }), { danger: true })) return;

@@ -802,7 +802,7 @@ _searchShowContextMenu(e, item) {
   if (!msgId || !code) return;
   const isOwn = String(item.dataset.userId) === String(this.user?.id);
   const canShareLink = !!this._canShareChannelLink?.(code);
-  const canDelete = isOwn || this.user?.isAdmin || this._canModerate() || this._hasPerm('delete_message');
+  const canDelete = isOwn || this._canDeleteOthers();
 
   const items = [];
   if (canShareLink) items.push(`<button class="channel-ctx-item" data-action="copy-link">🔗 <span>${t('msg_toolbar.copy_link')}</span></button>`);

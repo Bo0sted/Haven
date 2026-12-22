@@ -1,5 +1,6 @@
 'use strict';
 
+const { isAdministrator } = require('./administrators');
 const { CREATOR_NOT_BANNED_SQL, isCreatorBanned, tokenStillReaches } = require('./botAccess');
 const { roleGateAllows } = require('./roleGate');
 
@@ -9,11 +10,7 @@ function getAccessibleVoiceChannels(db, webhook) {
   if (!webhook) return [];
   // A banned creator's bot reaches no voice channel at all.
   if (isCreatorBanned(db, webhook.created_by)) return [];
-  const creator = webhook.created_by
-    ? db.prepare('SELECT is_admin FROM users WHERE id = ?').get(webhook.created_by)
-    : null;
-
-  if (creator?.is_admin) {
+  if (webhook.created_by && isAdministrator(db, webhook.created_by)) {
     return db.prepare(`
       SELECT id, code, name, voice_enabled, voice_user_limit, voice_bitrate
       FROM channels
@@ -34,7 +31,7 @@ function getAccessibleVoiceChannels(db, webhook) {
     WHERE c.is_dm = 0 AND (c.id = ? OR cm.user_id IS NOT NULL)
     ORDER BY c.position ASC, c.id ASC
   `).all(webhook.created_by || -1, webhook.created_by ? -1 : webhook.channel_id)
-    .filter(channel => !channel.role_gate || (creator && roleGateAllows(db, webhook.created_by, channel)))
+    .filter(channel => !channel.role_gate || (webhook.created_by && roleGateAllows(db, webhook.created_by, channel)))
     .map(({ role_gate, ...channel }) => channel);
 }
 

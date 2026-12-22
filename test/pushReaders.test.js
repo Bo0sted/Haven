@@ -15,7 +15,10 @@ const { roleGateAllows } = require('../src/roleGate');
 function freshDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE users (id INTEGER PRIMARY KEY, is_admin INTEGER DEFAULT 0);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0, is_guest INTEGER DEFAULT 0);
+    CREATE TABLE roles (id INTEGER PRIMARY KEY, scope TEXT);
+    CREATE TABLE role_permissions (role_id INTEGER, permission TEXT, allowed INTEGER DEFAULT 1);
+    CREATE TABLE user_role_perms (id INTEGER PRIMARY KEY, user_id INTEGER, role_id INTEGER, channel_id INTEGER, permission TEXT, allowed INTEGER);
     CREATE TABLE channels (id INTEGER PRIMARY KEY, role_gate TEXT, is_dm INTEGER DEFAULT 0);
     CREATE TABLE channel_members (channel_id INTEGER, user_id INTEGER);
     CREATE TABLE bans (user_id INTEGER UNIQUE);

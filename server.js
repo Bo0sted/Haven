@@ -143,6 +143,7 @@ const { initFerry, stopFerry } = require('./src/ferry');
 const { threadExtras: forumBlogThreadExtras } = require('./src/forumBlog');
 const { canAccessVoiceChannel, getAccessibleVoiceChannels } = require('./src/botVoice');
 const { CREATOR_NOT_BANNED_SQL, tokenStillReaches } = require('./src/botAccess');
+const { isAdministrator } = require('./src/administrators');
 const { applyWebhookRules } = require('./src/webhookRules');
 const { activityTextAllowed } = require('./src/activityText');
 const { cleanWebhookName, cleanWebhookAvatarUrl } = require('./src/webhookFields');
@@ -498,11 +499,14 @@ function uploadCapMb(user) {
 
 function verifyAdminFromDb(user) {
   if (!user) return false;
-  try {
-    const { getDb } = require('./src/database');
-    const row = getDb().prepare('SELECT is_admin FROM users WHERE id = ?').get(user.id);
-    return !!(row && row.is_admin);
-  } catch { return false; }
+  try { return isAdministrator(require('./src/database').getDb(), user.id); } catch { return false; }
+}
+
+// What reaches past the app itself (backups, which hold everyone's sign-in
+// data, and restarting or replacing the server) is the Owner's alone.
+function verifyOwnerFromDb(user) {
+  if (!user) return false;
+  try { return permissionsModule().isOwner(user.id); } catch { return false; }
 }
 
 // The permission check the rest of Haven uses (roles, the level thresholds
@@ -522,8 +526,7 @@ function userHasPermission(userId, permission) {
   try {
     const { getDb } = require('./src/database');
     const db = getDb();
-    const isAdmin = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (isAdmin && isAdmin.is_admin) return true;
+    if (isAdministrator(db, userId)) return true;
     // A server-wide setting on the person decides first, allow or deny. The
     // table is created at startup; if this read fails, the outer catch denies
     // rather than skipping a personal deny and letting a role allow it.
@@ -878,7 +881,7 @@ const { createConnectRoutes, baseUrl } = require('./src/connectRoutes');
 app.use('/connect', createConnectRoutes(() => activityRef.engine));
 
 // ── Plugin & theme update endpoints (src/routes/extensionUpdates.js) ──
-require('./src/routes/extensionUpdates')({ app, verifyToken, verifyAdminFromDb, extensionUpdater, late });
+require('./src/routes/extensionUpdates')({ app, verifyToken, verifyOwnerFromDb, extensionUpdater, late });
 
 // ── Push notification VAPID public key endpoint ──────────
 app.get('/api/push/vapid-key', (req, res) => {
@@ -1512,7 +1515,7 @@ app.post('/api/upload-role-icon', uploadLimiter, uploadDiskGuard, (req, res) => 
 });
 
 // ── Backup download and restore (admin only): src/routes/backup.js ──
-const { buildBackupFile } = require('./src/routes/backup')({ app, verifyAdminFromDb, late });
+const { buildBackupFile } = require('./src/routes/backup')({ app, verifyOwnerFromDb, late });
 
 // ── Server banner upload (admin only, image only, max 4 MB) ──
 app.post('/api/upload-server-banner', uploadLimiter, uploadDiskGuard, (req, res) => {
@@ -2380,7 +2383,7 @@ function getModUser(req, permission) {
   if (!isAdmin && !(socketRuntime && socketRuntime.userHasPermission(user.id, permission))) {
     return { error: 'Insufficient permissions', status: 403 };
   }
-  return { user, isAdmin };
+  return { user, isAdmin, isOwner: verifyOwnerFromDb(user) };
 }
 
 function modOutranks(auth, targetId) {
@@ -2388,7 +2391,7 @@ function modOutranks(auth, targetId) {
   const { getDb } = require('./src/database');
   const target = getDb().prepare('SELECT is_admin FROM users WHERE id = ?').get(targetId);
   if (target && target.is_admin) return false;
-  if (auth.isAdmin) return true;
+  if (auth.isOwner) return true;
   if (!socketRuntime) return false;
   return socketRuntime.getUserEffectiveLevel(targetId) < socketRuntime.getUserEffectiveLevel(auth.user.id);
 }
@@ -2397,7 +2400,7 @@ function modOutranks(auth, targetId) {
 // equal or higher rank.
 function modMayUndo(auth, placedBy) {
   if (!auth || !auth.user) return false;
-  if (auth.isAdmin || !placedBy || placedBy === auth.user.id) return true;
+  if (auth.isOwner || !placedBy || placedBy === auth.user.id) return true;
   const { getDb } = require('./src/database');
   const placer = getDb().prepare('SELECT is_admin FROM users WHERE id = ?').get(placedBy);
   if (placer && placer.is_admin) return false;
@@ -2542,7 +2545,7 @@ app.post('/api/moderation/unmute', modLimiter, express.json({ limit: '16kb' }), 
   const db = getDb();
   const { userId } = req.body;
   if (!userId || !Number.isInteger(userId)) return res.status(400).json({ error: 'userId required (integer)' });
-  if (!auth.isAdmin && userId === auth.user.id) return res.status(403).json({ error: 'You can\'t unmute yourself' });
+  if (!auth.isOwner && userId === auth.user.id) return res.status(403).json({ error: 'You can\'t unmute yourself' });
   for (const { muted_by: by } of db.prepare("SELECT DISTINCT muted_by FROM mutes WHERE user_id = ? AND expires_at > datetime('now')").all(userId)) {
     if (!modMayUndo(auth, by)) return res.status(403).json({ error: 'You can\'t undo a mute placed by an admin or by someone of equal or higher rank' });
   }
@@ -2672,7 +2675,7 @@ function botModAuth(webhook, permission, channelId = null) {
   const creator = getDb().prepare('SELECT id, username, display_name, is_admin FROM users WHERE id = ?').get(webhook.created_by);
   if (!creator) return null;
   if (!creator.is_admin && !(socketRuntime && socketRuntime.userHasPermission(creator.id, permission, channelId))) return null;
-  return { user: { id: creator.id, username: creator.username, displayName: creator.display_name || creator.username }, isAdmin: !!creator.is_admin, bot: webhook };
+  return { user: { id: creator.id, username: creator.username, displayName: creator.display_name || creator.username }, isOwner: !!creator.is_admin, bot: webhook };
 }
 function httpModAudit(auth, action, targetId, targetName, details) {
   try {
@@ -2981,7 +2984,7 @@ const importUpload = multer({
 require('./src/routes/import')({ uploadDiskGuard, app, verifyAdminFromDb, uploadLimiter, importUpload });
 
 // ── Server templates: src/routes/serverTemplate.js ──
-require('./src/routes/serverTemplate')({ app, verifyAdminFromDb, uploadLimiter, uploadDiskGuard, THEMES_DIR, late });
+require('./src/routes/serverTemplate')({ app, verifyOwnerFromDb, uploadLimiter, uploadDiskGuard, THEMES_DIR, late });
 
 // Create HTTP or HTTPS server
 let server;
@@ -3383,7 +3386,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 // ── Auto-cleanup, auto-backup, dynamic DNS and updates: src/routes/maintenance.js ──
-if (!postgresPreview) require('./src/routes/maintenance')({ app, UPLOAD_PATH_RE, isSafeUploadRelPath, moveUploadToDeleted: storage.softDelete, verifyAdminFromDb, buildBackupFile, db, late });
+if (!postgresPreview) require('./src/routes/maintenance')({ app, UPLOAD_PATH_RE, isSafeUploadRelPath, moveUploadToDeleted: storage.softDelete, verifyAdminFromDb, verifyOwnerFromDb, buildBackupFile, db, late });
 // Files of deleted and edited messages for the Message Logs viewer.
 if (!postgresPreview) require('./src/routes/messageLogFiles')({ app, db, storage, userHasPermission });
 

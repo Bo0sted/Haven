@@ -109,6 +109,8 @@ test('a fresh server built from the template exports the same template back', as
   const again = (await tpl.exportTemplate(db, { uploadsDir: dst.uploads, themesDir: dst.themes, havenVersion: 'test' })).template;
   const a = strip(template), b = strip(again);
   b.roles = b.roles.filter((r) => a.roles.some((x) => x.name === r.name));
+  // Places are counted per server, so only the order has to match.
+  for (const t of [a, b]) { const places = [...new Set(t.roles.map((r) => r.level))].sort((x, y) => x - y); for (const r of t.roles) r.level = places.indexOf(r.level); }
   b.automodDomains = b.automodDomains.filter((d) => a.automodDomains.some((x) => x.domain === d.domain));
   assert.deepEqual(b, a);
   const posts = db.prepare('SELECT content FROM messages WHERE is_webhook = 1 ORDER BY id').all().map((r) => r.content);
@@ -237,7 +239,7 @@ test('a template cannot hand out power through roles, role menus or channel defa
   const memberBefore = perms('Member');
   const report = await tpl.applyTemplate(db, v.template, { mode: 'replace', actorId: admin, uploadsDir: dst.uploads, themesDir: dst.themes });
   assert.deepEqual(perms('Admin'), adminBefore, 'the Admin role is left alone');
-  assert.equal(db.prepare("SELECT level FROM roles WHERE name = 'Admin'").get().level, 99);
+  assert.equal(db.prepare('SELECT name FROM roles ORDER BY level DESC').get().name, 'Admin', 'and stays on top');
   assert.deepEqual(perms('Member'), memberBefore, 'the role every member gets is not given more power');
   assert.equal(db.prepare("SELECT auto_assign FROM roles WHERE name = 'Member'").get().auto_assign, 1);
   assert.deepEqual(perms('Boss'), ['ban_user']);

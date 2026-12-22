@@ -56,7 +56,7 @@ _applyMessageNsfw(el, nsfw) {
 _canSetMessageNsfw(msgEl, isDm) {
   const own = !!msgEl && String(msgEl.dataset.userId) === String(this.user?.id);
   if (isDm) return own;
-  return own || !!this.user?.isAdmin || !!this._canModerate?.() || !!this._hasPerm?.('delete_message');
+  return own || !!this._canDeleteOthers?.();
 },
 
 _setMessageNsfw(msgId, nsfw) {
