@@ -13,6 +13,8 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 const { createHarness, wait } = require('./socketServerHarness');
 const threadNotify = require('../src/threadNotify');
+const joinChannel = require('./joinChannel');
+const { toggleReadOnly, setPrivate, removePerson } = require('../src/accessLists');
 
 const PORT = 3472;
 const h = createHarness(PORT, 'move-messages');
@@ -41,7 +43,8 @@ test('moving messages to another channel', async (t) => {
     for (let i = 0; i < 30; i++) {
       const row = db.prepare('SELECT id, code FROM channels WHERE name = ?').get(name);
       if (row) {
-        for (const s of [A, M, B]) { s.emit('join-channel', { code: row.code }); await wait(100); }
+        joinChannel(A, [M, B], row.code);
+        await wait(200);
         return row;
       }
       await wait(100);
@@ -310,7 +313,9 @@ test('moving messages to another channel', async (t) => {
     const notices = await makeChannel('notices');
     const hidden = await makeChannel('hidden');
     join(mover, notices);
-    db.prepare('UPDATE channels SET read_only = 1 WHERE id = ?').run(notices.id);
+    toggleReadOnly(db, notices.id, true);
+    setPrivate(db, hidden.id, true);
+    removePerson(db, hidden.id, mover.id);
     const m = post(talk.id, bob.id, 'for elsewhere');
     assert.equal((await move(mover.sock, talk.code, notices.code, [m])).error, 'That channel is read-only');
     assert.equal((await move(mover.sock, talk.code, hidden.code, [m])).error, 'Channel not found', 'not a member there');

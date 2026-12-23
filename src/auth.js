@@ -6,6 +6,7 @@ const { getDb, getAsyncDb } = require('./database');
 const { grantAdminRole } = require('./roleDefaults');
 const { nameRefusal } = require('./blockedNames');
 const { seedJoinBaseline } = require('./db/readPositions');
+const { start: startInChannels } = require('./channelMembership');
 const OTPAuth = require('otpauth');
 const QRCode = require('qrcode');
 const https = require('https');
@@ -502,25 +503,17 @@ function provisionNewUser(db, userId, username, io, { welcome = true } = {}) {
   try {
     const autoRoles = db.prepare("SELECT id FROM roles WHERE auto_assign = 1 AND scope = 'server'").all();
     const insertRole = db.prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, channel_id, granted_by) VALUES (?, ?, NULL, NULL)');
-    for (const role of autoRoles) {
-      insertRole.run(userId, role.id);
-      // Grant linked channel access for this role (fixes #79)
-      try {
-        const r = db.prepare('SELECT link_channel_access FROM roles WHERE id = ?').get(role.id);
-        if (r && r.link_channel_access) {
-          const grantChannels = db.prepare(
-            'SELECT channel_id FROM role_channel_access WHERE role_id = ? AND grant_on_promote = 1'
-          ).all(role.id);
-          const ins = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)');
-          for (const ch of grantChannels) ins.run(ch.channel_id, userId);
-        }
-      } catch (err) {
-        console.warn(`[provision] Failed to grant linked channels for role ${role.id}:`, err.message);
-      }
-    }
+    for (const role of autoRoles) insertRole.run(userId, role.id);
   } catch (err) {
     // Without these roles a new member may not see any channel.
     console.warn('[provision] Failed to assign auto roles:', err.message);
+  }
+
+  // The channels they start in, which their roles have a say in.
+  try {
+    startInChannels(db, userId);
+  } catch (err) {
+    console.warn('[provision] Failed to join the first channels:', err.message);
   }
 
   // ── Persistent welcome message ─────────────────────────
@@ -628,7 +621,7 @@ router.post('/register', authLimiter, async (req, res) => {
       const inviteCode = typeof req.body.inviteCode === 'string' ? req.body.inviteCode.trim() : '';
       if (inviteOverridesTokenRow && inviteOverridesTokenRow.value === 'true' && inviteCode) {
         inviteRow = db.prepare(
-          "SELECT *, (expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP) AS is_expired FROM invite_codes WHERE code = ?"
+          "SELECT *, (expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP) AS is_expired FROM invite_codes WHERE code = ? AND COALESCE(old_code, 0) = 0"
         ).get(inviteCode);
 
         if (!inviteRow) {

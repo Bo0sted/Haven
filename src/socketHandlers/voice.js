@@ -135,9 +135,8 @@ module.exports = function register(socket, ctx) {
   // voice (no use_voice, missing the channel's required roles, a guest on a
   // text-only server) could get in that way, and past a full room.
   function voiceEntryRefusal(code, channelId) {
-    if (!socket.user.isAdmin && ctx.roleGateAllows && !ctx.roleGateAllows(socket.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channelId))) {
-      return 'This channel needs a role you do not hold';
-    }
+    const refusal = ctx.memberRefusal(socket.user, channelId);
+    if (refusal) return refusal;
     if (!socket.user.isAdmin && !socket.user.isGuest && !userHasPermission(socket.user.id, 'use_voice', channelId)) {
       return 'You don\'t have permission to use voice chat';
     }
@@ -163,14 +162,9 @@ module.exports = function register(socket, ctx) {
 
     const vch = db.prepare('SELECT id FROM channels WHERE code = ?').get(code);
     if (!vch) return;
-    const vMember = db.prepare(
-      'SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?'
-    ).get(vch.id, socket.user.id);
-    if (!vMember) return socket.emit('error-msg', 'Not a member of this channel');
     // A role gate on the channel covers its voice room too (#5597).
-    if (!socket.user.isAdmin && ctx.roleGateAllows && !ctx.roleGateAllows(socket.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(vch.id))) {
-      return socket.emit('error-msg', 'This channel needs a role you do not hold');
-    }
+    const refusal = ctx.memberRefusal(socket.user, vch.id);
+    if (refusal) return socket.emit('error-msg', refusal);
 
     const vchSettings = db.prepare('SELECT voice_enabled, voice_user_limit, voice_bitrate FROM channels WHERE code = ?').get(code);
     if (vchSettings && vchSettings.voice_enabled === 0) {
@@ -744,11 +738,10 @@ module.exports = function register(socket, ctx) {
       // so other clients also reconcile, not just the requester.
       broadcastVoiceUsers(code);
     }
-    const channel = db.prepare('SELECT id, role_gate FROM channels WHERE code = ?').get(code);
+    const channel = db.prepare('SELECT id FROM channels WHERE code = ?').get(code);
     const channelId = channel ? channel.id : null;
     // A voice roster is for the channel's own members, through its gate.
-    if (!channel || !db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channel.id, socket.user.id)) return;
-    if (!socket.user.isAdmin && ctx.roleGateAllows && !ctx.roleGateAllows(socket.user.id, channel)) return;
+    if (!channel || ctx.memberRefusal(socket.user, channel.id)) return;
     const room = voiceUsers.get(code);
     const users = room
       ? Array.from(room.values()).map(u => serializeVoiceRosterUser(u, channelId))
@@ -1204,22 +1197,13 @@ module.exports = function register(socket, ctx) {
     const code = typeof data.code === 'string' ? data.code.trim() : '';
     if (!code || !/^[a-f0-9]{8}$/i.test(code)) return;
 
-    const channel = db.prepare('SELECT id, role_gate, is_dm FROM channels WHERE code = ?').get(code);
+    const channel = db.prepare('SELECT id, is_dm FROM channels WHERE code = ?').get(code);
     if (!channel) return;
-    // Through the channel's gate, as reading it is.
-    if (!socket.user.isAdmin && ctx.roleGateAllows && !ctx.roleGateAllows(socket.user.id, channel)) return;
-
-    const member = db.prepare(
-      'SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?'
-    ).get(channel.id, socket.user.id);
-    // enter-channel auto-joins admins to non-DM channels they aren't members
-    // of; mirror that here. Without it an admin who reached a channel that way
-    // gets no reply at all, the client keeps its stale member list, and
+    // Through the channel's gate, as reading it is. enter-channel auto-joins
+    // admins to non-DM channels they aren't members of, so they get an answer
+    // here too. Without it the client keeps its stale member list, and
     // @mention autocomplete comes up empty with nothing logged anywhere.
-    if (!member) {
-      const chRow = db.prepare('SELECT is_dm FROM channels WHERE id = ?').get(channel.id);
-      if (!(socket.user.isAdmin && chRow && !chRow.is_dm)) return;
-    }
+    if (ctx.openRefusal(socket.user, channel.id)) return;
 
     // Only themselves for someone who may not see the members (#5931).
     const members = mentionableMembersFor(socket.user, channel);

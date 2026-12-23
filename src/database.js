@@ -18,6 +18,9 @@ const { migrateForumBlog } = require('./forumBlog');
 const { migrateMessageNsfw } = require('./messageNsfw');
 const { convertPermissionThresholds } = require('./permissionThresholds');
 const { convertRoleLevels, freeExceptionsFromRoles } = require('./roleOrder');
+const { convertToEveryone } = require('./everyone');
+const { convertChannelCodes } = require('./inviteCodes');
+const { convertChannelAccess } = require('./accessConversion');
 const { migrateBadges } = require('./badges');
 const { installGuard: installProtectedGuard } = require('./protectedMessages');
 
@@ -198,8 +201,8 @@ function initDatabase() {
       UNIQUE(user_id, version)
     );
 
-    -- Managed invite links. Unlike the single server_code/vanity_code settings,
-    -- each row is its own code with its own channel grant, on/off switch, and
+    -- Managed invite links. Each row is its own code with its own channel
+    -- grant, on/off switch, and
     -- optional expiry (by time and/or distinct-user count). channels is a JSON
     -- array of channel IDs; '' or '[]' means "all public channels".
     CREATE TABLE IF NOT EXISTS invite_codes (
@@ -413,8 +416,7 @@ function initDatabase() {
   insertSetting.run('server_name', '');                // displayed in sidebar header + server bar
   insertSetting.run('server_icon', '');                // path to uploaded server icon image
   insertSetting.run('permission_thresholds', '{}');    // retired: permissions come from ticks only (src/permissionThresholds.js)
-  insertSetting.run('server_code', '');                // server-wide invite code (joins all channels)
-  insertSetting.run('default_join_channels', '');       // (#5345) JSON array of channel IDs that server-code/vanity-code joiners get added to (empty = all public)
+  insertSetting.run('default_join_channels', '');       // (#5345) JSON array of channel IDs new members get added to (empty = all public)
   insertSetting.run('registration_token_enabled', 'false'); // (#5344) require a token on the registration form
   insertSetting.run('invites_bypass_registration_token', 'false'); // Allow invite links to bypass token on the registration form
   insertSetting.run('registration_token', '');          // (#5344) the token value (admin-generated, rerollable)
@@ -911,13 +913,19 @@ function initDatabase() {
       PRIMARY KEY (role_id, permission)
     );
 
+    CREATE TABLE IF NOT EXISTS everyone_permissions (
+      permission TEXT PRIMARY KEY CHECK (permission <> 'administrator')
+    );
+
     CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
     CREATE INDEX IF NOT EXISTS idx_user_roles_channel ON user_roles(channel_id);
   `);
 
   // Seed default roles if none exist
   const roleCount = db.prepare('SELECT COUNT(*) as cnt FROM roles').get();
-  if (roleCount.cnt === 0) {
+  // Only once: a server may do without roles, and what its Owner set for
+  // Everyone must not go back to the stock permissions.
+  if (roleCount.cnt === 0 && !db.prepare("SELECT 1 FROM server_settings WHERE key = 'everyone_from_role'").get()) {
     seedDefaultRoles(db);
   }
 
@@ -1288,6 +1296,9 @@ function initDatabase() {
     db.exec("UPDATE invite_codes SET spent = (SELECT COUNT(*) FROM invite_code_uses u WHERE u.invite_code_id = invite_codes.id)");
   }
 
+  // A link made from an old channel, server or custom code (src/inviteCodes.js).
+  addColumn('invite_codes', 'old_code', 'INTEGER DEFAULT 0');
+
   // ── Migration: webhook_avatar column on messages (Discord import avatars) ──
   addColumn('messages', 'webhook_avatar', "TEXT DEFAULT NULL");
 
@@ -1510,9 +1521,11 @@ function initDatabase() {
   }
 
   // ── Migration: grant use_tts to all auto-assign roles (default ON) ──
+  // Not once Everyone is there, or it would come back on every start.
   db.prepare(`
     INSERT OR IGNORE INTO role_permissions (role_id, permission, allowed)
     SELECT id, 'use_tts', 1 FROM roles WHERE auto_assign = 1
+      AND NOT EXISTS (SELECT 1 FROM server_settings WHERE key = 'everyone_from_role')
   `).run();
 
   // ── Migration: role icon column ─────────────────────────
@@ -1717,6 +1730,53 @@ function initDatabase() {
     convertRoleLevels(db);
   } catch (e) {
     console.error('[roles] Turning role levels into an order failed:', e.message);
+  }
+
+  // ── Migration: what every member may do moves to Everyone ──
+  try {
+    convertToEveryone(db);
+  } catch (e) {
+    console.error('[roles] Moving permissions to Everyone failed; roles keep what they have:', e.message);
+  }
+
+  // ── Migration: channel codes become invite links ──
+  try {
+    const made = convertChannelCodes(db);
+    if (made) console.log(`[invites] Old channel and server codes are now invite links (${made} made)`);
+  } catch (e) {
+    console.error('[invites] Turning old codes into invite links failed; they stop working until it succeeds:', e.message);
+  }
+
+  // ── Migration: each channel gets one access list ──
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS channel_access (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+      role_id INTEGER DEFAULT NULL REFERENCES roles(id) ON DELETE CASCADE,
+      user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE CASCADE,
+      permission TEXT NOT NULL,
+      allowed INTEGER NOT NULL,
+      CHECK (role_id IS NULL OR user_id IS NULL)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_access_line ON channel_access(channel_id, permission, COALESCE(role_id, 0), COALESCE(user_id, 0));
+    CREATE INDEX IF NOT EXISTS idx_channel_access_user ON channel_access(user_id);
+    CREATE INDEX IF NOT EXISTS idx_channel_access_role ON channel_access(role_id);
+    CREATE TABLE IF NOT EXISTS channel_left (
+      channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (channel_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_channel_left_user ON channel_left(user_id);
+  `);
+  // A sub-channel that goes by its parent's list (src/accessLists.js).
+  addColumn('channels', 'access_synced', 'INTEGER NOT NULL DEFAULT 0');
+  try {
+    const converted = convertChannelAccess(db);
+    if (converted && converted.channels) console.log(`[access] Private channels, required roles, read-only and channel roles are now one access list per channel (${converted.channels} channels not open to everyone)`);
+  } catch (e) {
+    // Nothing was changed, and without the new permissions nobody but the
+    // administrators sees a channel. Better than running with half of it.
+    console.error('[access] Making the channel access lists failed; members see no channels until it succeeds:', e);
   }
 
   // ── Migration: let SERVER_NAME through on existing installs (#5489) ──

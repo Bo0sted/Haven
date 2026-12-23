@@ -64,9 +64,7 @@ module.exports = function register(socket, ctx) {
     const fromWebhook = !!(msg && msg.is_webhook && msg.webhook_id);
     if (!msg || (!fromWebhook && !msg.is_bot)) return null;
     const channel = { id: msg.channel_id, is_dm: msg.is_dm, role_gate: msg.role_gate };
-    const member = db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(msg.channel_id, socket.user.id);
-    // The admin reaches every channel, but a DM only its own people.
-    if ((!socket.user.isAdmin || msg.is_dm) && (!member || !ctx.roleGateAllows(socket.user.id, channel))) return null;
+    if (ctx.openRefusal(socket.user, channel.id)) return null;
     return { ...msg, fromWebhook, channel };
   }
 

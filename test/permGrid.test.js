@@ -67,10 +67,10 @@ test('roles, their order and member overrides', async (t) => {
   const { roles: seeded } = await ask(A, 'get-roles', {});
   const byName = Object.fromEntries(seeded.map((r) => [r.name, r]));
 
-  await t.test('a new server seeds Member (auto-assign), Mod and Channel Mod', () => {
-    assert.ok(byName.Member && byName.Mod && byName['Channel Mod'], `seeded: ${seeded.map((r) => r.name).join(', ')}`);
+  await t.test('a new server seeds Member (auto-assign) and Mod', () => {
+    assert.ok(byName.Member && byName.Mod, `seeded: ${seeded.map((r) => r.name).join(', ')}`);
     assert.strictEqual(byName.Member.auto_assign, 1);
-    assert.strictEqual(byName['Channel Mod'].scope, 'channel');
+    assert.ok(seeded.every((r) => r.scope === 'server'), 'roles count in the whole server');
     assert.ok(byName.Mod.permissions.includes('manage_tags'), 'Mod can manage tags like the Server Mod on main');
   });
 
@@ -78,7 +78,6 @@ test('roles, their order and member overrides', async (t) => {
     const panel = await ask(A, 'get-perm-panel', {});
     assert.ok(Array.isArray(panel.roles) && Array.isArray(panel.users), 'panel has roles and users');
     assert.ok(panel.roles.every((r) => r.level > 0), 'roles above level 0');
-    assert.ok(panel.roles.some((r) => r.scope === 'channel'), 'channel roles are in the grid too');
     const bobRow = panel.users.find((u) => u.id === bob.user.id);
     assert.ok(bobRow && bobRow.roleIds.includes(byName.Member.id), 'bob holds the auto-assigned Member role');
     const denied = await ask(C, 'get-perm-panel', {});
@@ -196,7 +195,7 @@ test('roles, their order and member overrides', async (t) => {
     const res = await ask(A, 'reset-roles-to-default', {});
     assert.ok(res.success || !res.error, `reset ok: ${res.error || ''}`);
     const { roles } = await ask(A, 'get-roles', {});
-    assert.deepStrictEqual(roles.map((r) => r.name).sort(), ['Admin', 'Channel Mod', 'Member', 'Mod']);
+    assert.deepStrictEqual(roles.map((r) => r.name).sort(), ['Admin', 'Member', 'Mod']);
   });
 
   A.close(); C.close();

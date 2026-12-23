@@ -1,7 +1,7 @@
 // ── Auth Page Logic (with theme support + i18n) ───────────────────────────
 
 (async function () {
-  // Preserve invite param across login/register so vanity invite links work for new users
+  // Preserve invite param across login/register so invite links work for new users
   const _urlParams = new URLSearchParams(window.location.search);
   let _pendingInvite = _urlParams.get('invite') || sessionStorage.getItem('haven_pending_invite') || '';
   if (_pendingInvite) sessionStorage.setItem('haven_pending_invite', _pendingInvite);

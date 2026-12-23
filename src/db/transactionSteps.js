@@ -46,4 +46,4 @@ async function serializableSteps(db, work) {
   }
 }
 
-module.exports = { runSync, transactionSteps, serializableSteps };
+module.exports = { runSync, runAsync, transactionSteps, serializableSteps };

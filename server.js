@@ -517,37 +517,11 @@ function permissionsModule() {
   return _permissions;
 }
 
-// For the HTTP routes. It used to look only at roles, so someone given a
-// permission through the level thresholds or on their own (which the app shows
-// as granted) was refused here, uploads included, and someone denied one on
-// their own was still let through by a role.
+// For the HTTP routes. They aren't tied to one channel, so what counts is what
+// someone may do server-wide.
 function userHasPermission(userId, permission) {
   if (!userId) return false;
-  try {
-    const { getDb } = require('./src/database');
-    const db = getDb();
-    if (isAdministrator(db, userId)) return true;
-    // A server-wide setting on the person decides first, allow or deny. The
-    // table is created at startup; if this read fails, the outer catch denies
-    // rather than skipping a personal deny and letting a role allow it.
-    const own = db.prepare(`
-      SELECT allowed FROM user_role_perms
-      WHERE user_id = ? AND permission = ? AND channel_id IS NULL
-      ORDER BY allowed ASC LIMIT 1
-    `).get(userId, permission);
-    if (own) return own.allowed === 1;
-    if (permissionsModule().userHasPermission(userId, permission)) return true;
-    // These routes aren't tied to one channel, so a role held in any channel
-    // still counts, as it always has here.
-    const row = db.prepare(`
-      SELECT 1 FROM role_permissions rp
-      JOIN roles r ON rp.role_id = r.id
-      JOIN user_roles ur ON r.id = ur.role_id
-      WHERE ur.user_id = ? AND rp.permission = ? AND rp.allowed = 1
-      LIMIT 1
-    `).get(userId, permission);
-    return !!row;
-  } catch { return false; }
+  try { return permissionsModule().userHasPermission(userId, permission); } catch { return false; }
 }
 
 // ── Referrer-Policy (admin-configurable) ─────────────────
@@ -2427,8 +2401,7 @@ app.post('/api/moderation/kick', modLimiter, express.json({ limit: '16kb' }), (r
   if (!modOutranks(auth, userId)) return res.status(403).json({ error: 'You can only kick people ranked below you' });
   // As in the app: a moderator kicks only from a channel they are in.
   if (!socketRuntime) return res.status(503).json({ error: 'The server is still starting' });
-  if (!auth.isAdmin && (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channel.id, auth.user.id)
-      || !socketRuntime.roleGateAllows(auth.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channel.id)))) {
+  if (permissionsModule().openRefusal({ id: auth.user.id, isAdmin: auth.isAdmin }, channel.id)) {
     return res.status(403).json({ error: 'You can only kick from a channel you are in' });
   }
   httpModAudit(auth, 'user_kick', userId, target.username, { channel: channelCode });
@@ -2492,6 +2465,7 @@ app.post('/api/moderation/unban', modLimiter, express.json({ limit: '16kb' }), (
   }
 
   db.prepare('DELETE FROM bans WHERE user_id = ?').run(userId);
+  require('./src/channelMembership').sync(db, { userId });
   const target = db.prepare('SELECT COALESCE(display_name, username) as username FROM users WHERE id = ?').get(userId);
   if (existingBan) httpModAudit(auth, 'user_unban', userId, target ? target.username : null, null);
   res.json({ success: true, message: `Unbanned ${target ? target.username : 'user'}` });
@@ -2760,6 +2734,7 @@ app.post('/api/webhooks/:token/moderation/unban', webhookLimiter, express.json({
   if (existingBan) httpModAudit(botAuth, 'user_unban', userId, null, null);
 
   db.prepare('DELETE FROM bans WHERE user_id = ?').run(userId);
+  require('./src/channelMembership').sync(db, { userId });
   const target = db.prepare('SELECT COALESCE(display_name, username) as username FROM users WHERE id = ?').get(userId);
   res.json({ success: true, message: `Unbanned ${target ? target.username : 'user'}` });
 });

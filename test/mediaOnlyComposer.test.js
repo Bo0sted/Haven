@@ -85,6 +85,7 @@ function makeApp(user = { isAdmin: false }) {
   app.user = user;
   app._updateReadOnlyNote = () => {};
   app._applyReactionLock = () => {};
+  app._channelBlocksPosting = () => false;
   return { app, elements, dividers };
 }
 

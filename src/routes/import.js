@@ -12,6 +12,7 @@ const { accessContext, canReadHistory } = require('../discordPermissions');
 const { sanitizeText } = require('../socketHandlers/helpers');
 const { unescapeDiscord, forwardedMessage, quoteForwarded } = require('../discordText');
 const { copyAttachments } = require('../importFiles');
+const { keepOut } = require('../channelMembership');
 
 module.exports = function registerImport(deps) {
   const { uploadDiskGuard, app, verifyAdminFromDb, uploadLimiter, importUpload } = deps;
@@ -557,7 +558,7 @@ module.exports = function registerImport(deps) {
       const { getDb } = require('../database');
       const db = getDb();
       const { generateChannelCode } = require('../auth');
-      const { generateUniqueChannelCode } = require('../channelRotation');
+      const { generateUniqueChannelCode } = require('../channelRuntime');
 
       // Where an imported message goes. user_id is NULL: imported messages
       // belong to no Haven account (#5771, src/importAuthors.js).
@@ -724,8 +725,10 @@ module.exports = function registerImport(deps) {
         const chResult = db.prepare(
           'INSERT INTO channels (name, code, created_by, topic, discord_channel_id, is_forum, forum_tags) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(channelName, code, user.id, channelData.topic || '', discordChannelId, isForum ? 1 : 0, forumTags);
-        // Auto-join the importing admin
+        // Auto-join the importing admin. The people already here are not put
+        // into everything that is imported.
         db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)').run(chResult.lastInsertRowid, user.id);
+        keepOut(db, chResult.lastInsertRowid);
         stats.channelsCreated++;
         return chResult.lastInsertRowid;
       });

@@ -44,6 +44,7 @@ function freshDb() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, level INTEGER, scope TEXT, color TEXT, icon TEXT);
+    CREATE TABLE everyone_permissions (permission TEXT PRIMARY KEY);
     CREATE TABLE role_permissions (role_id INTEGER, permission TEXT, allowed INTEGER, PRIMARY KEY (role_id, permission));
     CREATE TABLE server_settings (key TEXT PRIMARY KEY, value TEXT);
   `);

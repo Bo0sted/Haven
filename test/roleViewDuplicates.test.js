@@ -13,6 +13,7 @@ test('duplicate role rows are listed once', async () => {
     CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, code TEXT, parent_channel_id INTEGER, position INTEGER, is_dm INTEGER DEFAULT 0);
     CREATE TABLE channel_members (channel_id INTEGER, user_id INTEGER);
     CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, level INTEGER, scope TEXT, color TEXT, color2 TEXT, color_shimmer INTEGER);
+    CREATE TABLE everyone_permissions (permission TEXT PRIMARY KEY);
     CREATE TABLE role_permissions (role_id INTEGER, permission TEXT, allowed INTEGER DEFAULT 1);
     CREATE TABLE user_roles (user_id INTEGER, role_id INTEGER, channel_id INTEGER, custom_level INTEGER);
     CREATE TABLE user_role_perms (id INTEGER PRIMARY KEY, user_id INTEGER, role_id INTEGER, channel_id INTEGER, permission TEXT, allowed INTEGER);

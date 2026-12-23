@@ -2,7 +2,6 @@
 
 const { isAdministrator } = require('./administrators');
 const { CREATOR_NOT_BANNED_SQL, isCreatorBanned, tokenStillReaches } = require('./botAccess');
-const { roleGateAllows } = require('./roleGate');
 
 const BOT_SOCKET_ROOM = 'bot-sockets';
 
@@ -19,20 +18,16 @@ function getAccessibleVoiceChannels(db, webhook) {
     `).all();
   }
 
-  // A membership row is not enough on a role-gated channel: the creator has
-  // to pass its gate too, as they would to join that voice room themselves.
-  // A bot with no creator on record gets its own channel, unless it is gated;
-  // any other bot loses even that one when its creator does.
+  // The channels its creator is in. A bot with no creator on record gets its
+  // own channel, unless that is private.
   return db.prepare(`
-    SELECT DISTINCT c.id, c.code, c.name, c.voice_enabled, c.voice_user_limit, c.voice_bitrate, c.role_gate
+    SELECT DISTINCT c.id, c.code, c.name, c.voice_enabled, c.voice_user_limit, c.voice_bitrate
     FROM channels c
     LEFT JOIN channel_members cm
       ON cm.channel_id = c.id AND cm.user_id = ?
-    WHERE c.is_dm = 0 AND (c.id = ? OR cm.user_id IS NOT NULL)
+    WHERE c.is_dm = 0 AND ((c.id = ? AND c.is_private = 0) OR cm.user_id IS NOT NULL)
     ORDER BY c.position ASC, c.id ASC
-  `).all(webhook.created_by || -1, webhook.created_by ? -1 : webhook.channel_id)
-    .filter(channel => !channel.role_gate || (webhook.created_by && roleGateAllows(db, webhook.created_by, channel)))
-    .map(({ role_gate, ...channel }) => channel);
+  `).all(webhook.created_by || -1, webhook.created_by ? -1 : webhook.channel_id);
 }
 
 function canAccessVoiceChannel(db, webhook, channelCode) {
@@ -43,7 +38,7 @@ function getBotVoiceWebhookByToken(db, token) {
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) return null;
   const row = db.prepare(`
     SELECT w.id, w.name, w.token, w.channel_id, w.created_by, w.can_use_voice,
-           c.code AS channel_code, c.role_gate
+           c.code AS channel_code
     FROM webhooks w
     JOIN channels c ON c.id = w.channel_id
     WHERE w.token = ? AND w.is_active = 1 AND ${CREATOR_NOT_BANNED_SQL}
@@ -54,7 +49,7 @@ function getBotVoiceWebhookByToken(db, token) {
 function getActiveBotVoiceWebhook(db, webhookId) {
   return db.prepare(`
     SELECT w.id, w.name, w.token, w.channel_id, w.created_by, w.can_use_voice,
-           c.code AS channel_code, c.role_gate
+           c.code AS channel_code
     FROM webhooks w
     JOIN channels c ON c.id = w.channel_id
     WHERE w.id = ? AND w.is_active = 1

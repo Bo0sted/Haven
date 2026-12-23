@@ -44,9 +44,8 @@ module.exports = function register(socket, ctx) {
   // New accounts wait before adding events, as they do before posting.
   const { youngAccountWait } = createPostingWait(socket, ctx);
   const moderates = (ch) => socket.user.isAdmin || userHasPermission(uid(), 'delete_message', ch.id);
-  // Adding an event is posting: a read-only calendar takes the override, as
-  // a read-only channel does for messages.
-  const mayPost = (ch) => socket.user.isAdmin || !ch.read_only || userHasPermission(uid(), 'read_only_override', ch.id);
+  // Adding an event is posting.
+  const mayPost = (ch) => userHasPermission(uid(), 'send_messages', ch.id);
   const postRefusal = (ch) => (!mayPost(ch) ? 'Only some members can add events to this calendar'
     : mutedNotice() || (socket.user.isAdmin ? null : youngAccountWait(ch.id)?.message) || null);
   // A moderator changing or removing someone else's event goes on the audit

@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { io } = require('socket.io-client');
+const joinChannel = require('./joinChannel');
 
 const PORT = 3403;
 const BASE = `http://localhost:${PORT}`;
@@ -151,7 +152,7 @@ test('a kick from a regular channel still works as before', async () => {
   const ch = (await list).find((c) => c.name === 'lounge');
   A.emit('enter-channel', { code: ch.code });
   const E = await connect(erin.token);
-  E.emit('join-channel', { code: ch.code });
+  joinChannel(A, E, ch.code);
   await wait(300);
   E.emit('enter-channel', { code: ch.code });
   await wait(300);

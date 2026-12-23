@@ -16,6 +16,7 @@ function setup() {
            CREATE TABLE bans (user_id INTEGER);
            CREATE TABLE user_roles (user_id INTEGER, role_id INTEGER, channel_id INTEGER);
            CREATE TABLE roles (id INTEGER PRIMARY KEY, scope TEXT);
+           CREATE TABLE everyone_permissions (permission TEXT PRIMARY KEY);
            CREATE TABLE role_permissions (role_id INTEGER, permission TEXT, allowed INTEGER);
            CREATE TABLE user_role_perms (user_id INTEGER, permission TEXT, channel_id INTEGER, allowed INTEGER);
            CREATE TABLE server_settings (key TEXT PRIMARY KEY, value TEXT);

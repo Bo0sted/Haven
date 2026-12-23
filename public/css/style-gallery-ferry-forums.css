@@ -1252,9 +1252,7 @@ html.reduce-motion .forum-unread-dot { animation: none; }
 .am-user.am-in { opacity: 0.55; cursor: default; }
 .am-user .am-here { margin-left: auto; font-size: 0.75rem; color: var(--text-muted); }
 .tool-modal .settings-text-input { width: 100%; box-sizing: border-box; }
-.rg-mode { display: flex; gap: 12px; margin: 8px 0; }
-.rg-mode .toggle-row { flex: 1; }
-.rg-roles, .rm-roles { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: 0.5rem; padding: 4px 8px; margin-top: 8px; }
+.rm-roles { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: 0.5rem; padding: 4px 8px; margin-top: 8px; }
 .rm-row { display: flex; align-items: center; gap: 8px; }
 .rm-row .toggle-row { flex: 1; }
 .role-menu-widget { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }

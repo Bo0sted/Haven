@@ -17,6 +17,7 @@ _maybeShowSetupWizard() {
 
   this._wizardStep = 1;
   this._wizardChannelCode = null;
+  this._wizardInviteLink = null;
   this._wizardPortResult = null;
 
   // Pre-fill server name from settings
@@ -51,15 +52,15 @@ _maybeShowSetupWizard() {
   newSkip.addEventListener('click', () => this._wizardComplete());
   newPort.addEventListener('click', () => this._wizardCheckPort());
   newCopy.addEventListener('click', () => {
-    if (this._wizardChannelCode) {
+    if (this._wizardInviteLink) {
       const markCopied = () => {
         newCopy.textContent = t('modals.wizard.copied_btn');
         setTimeout(() => newCopy.textContent = t('modals.wizard.copy_btn'), 2000);
       };
-      navigator.clipboard.writeText(this._wizardChannelCode).then(markCopied).catch(() => {
+      navigator.clipboard.writeText(this._wizardInviteLink).then(markCopied).catch(() => {
         try {
           const ta = document.createElement('textarea');
-          ta.value = this._wizardChannelCode;
+          ta.value = this._wizardInviteLink;
           ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
           document.body.appendChild(ta);
           ta.focus(); ta.select();
@@ -110,7 +111,7 @@ _wizardUpdateUI() {
     const chanSummary = document.getElementById('wizard-summary-channel');
     if (chanSummary) {
       chanSummary.textContent = this._wizardChannelCode
-        ? `✅ ${t('modals.wizard.channel_created_summary', { code: this._wizardChannelCode })}`
+        ? `✅ ${this._wizardInviteLink ? t('modals.wizard.invite_summary', { link: this._wizardInviteLink }) : t('modals.wizard.channel_created')}`
         : `⏭️ ${t('modals.wizard.no_channel_created')}`;
     }
     const portSummary = document.getElementById('wizard-summary-port');
@@ -152,10 +153,7 @@ _wizardNext() {
       const handler = (channel) => {
         if (channel && channel.code) {
           this._wizardChannelCode = channel.code;
-          const resultDiv = document.getElementById('wizard-channel-result');
-          const codeEl = document.getElementById('wizard-channel-code');
-          if (resultDiv) resultDiv.style.display = 'block';
-          if (codeEl) codeEl.textContent = channel.code;
+          this._wizardMakeInvite(channel);
           nameInput.disabled = true;
           // Auto-advance to step 3 after channel is created
           this._wizardStep = 3;
@@ -177,6 +175,24 @@ _wizardNext() {
   } else if (step === 4) {
     this._wizardComplete();
   }
+},
+
+// The first channel comes with an invite link to hand out.
+_wizardMakeInvite(channel) {
+  const show = async (list) => {
+    const invite = (list || []).find(ic => ic.channels?.includes(channel.id));
+    if (!invite) return;
+    this.socket.off('invite-codes-list', show);
+    await this._fetchShareOrigin();
+    this._wizardInviteLink = `${this._shareOrigin()}/?invite=${encodeURIComponent(invite.code)}`;
+    const linkEl = document.getElementById('wizard-invite-link');
+    if (linkEl) linkEl.textContent = this._wizardInviteLink;
+    const resultDiv = document.getElementById('wizard-channel-result');
+    if (resultDiv) resultDiv.style.display = 'block';
+    this._wizardUpdateUI();
+  };
+  this.socket.on('invite-codes-list', show);
+  this.socket.emit('create-invite-code', { label: `#${channel.name}`.slice(0, 60), channels: [channel.id], maxUses: 0, expiresInHours: 0 });
 },
 
 _wizardBack() {
@@ -561,15 +577,7 @@ _applyServerSettings() {
     if (typeof this._renderPermThresholds === 'function') this._renderPermThresholds();
   }
 
-  // Server invite code: always update even while modal is open (live action, not Save flow)
-  const serverCodeEl = document.getElementById('server-code-value');
-  if (serverCodeEl) {
-    const code = this.serverSettings.server_code;
-    serverCodeEl.textContent = code || '-';
-    serverCodeEl.style.opacity = code ? '1' : '0.4';
-  }
-
-  // (#5344) Registration token: same live-update pattern as server code
+  // (#5344) Registration token: updated even while the settings are open
   const tokenEl = document.getElementById('registration-token-value');
   if (tokenEl) {
     const tok = this.serverSettings.registration_token;
@@ -638,12 +646,6 @@ _applyServerSettings() {
   if (typeof this._updateDmCleanupNotice === 'function' && this.currentChannel) {
     const ch = this.channels.find(c => c.code === this.currentChannel);
     this._updateDmCleanupNotice(ch);
-  }
-
-  // Vanity code: update input if modal is open
-  if (!modalOpen) {
-    const vanityInput = document.getElementById('vanity-code-input');
-    if (vanityInput) vanityInput.value = this.serverSettings.vanity_code || '';
   }
 
   // Server banner: always update display (display prefs from localStorage)
@@ -774,7 +776,7 @@ _syncSettingsNav() {
     // (_canManageAutomod in socketHandlers/admin.js), so they see it too.
     'section-automod':      ['manage_server'],
     'section-whitelist':    ['manage_server'],
-    'section-invite':       {'manage_server': '*', 'invite_users': ['invite-links-block']}, // invite_users only have access to the id="invite-links-block" section within id="section-invite"
+    'section-invite':       ['manage_server'],
     'section-guests':       [],
     'section-cleanup':      ['manage_server'],
     'section-backup':       'owner',
@@ -893,10 +895,6 @@ _syncSettingsNav() {
       subSection.style.display = sectionAccess.includes(subSection.id) ? '' : 'none';
     });
   });
-  // With the server-config blocks above it hidden, the invite-links divider has
-  // nothing to divide. (#5470)
-  document.getElementById('invite-links-block')
-    ?.classList.toggle('invite-links-flush', Array.isArray(getSectionAccess('section-invite')));
 
   const adminTab = document.querySelector('.settings-tab-admin');
   if (adminTab) {

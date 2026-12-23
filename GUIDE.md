@@ -198,16 +198,14 @@ That's it. The batch file will:
 
 1. In the sidebar, use the **Create Channel** box (admin only)
 2. Give it a name like "General" or "Gaming"
-3. Haven generates a unique **channel code** (8 characters)
-4. Share this code with your friends: it's the only way in
 
 ### Step 4: Invite Friends
 
-Send your friends:
-1. Your server address: `https://YOUR_IP:3000`
-2. The channel code
+1. Click **Invite** in the sidebar
+2. Pick the channels the link opens, and optionally how often and how long it works
+3. Send your friends the link
 
-They'll register their own account, then enter the code to join your channel.
+They open it, register their own account, and land in your channels. See [Invite Links](#invite-links).
 
 ---
 
@@ -215,7 +213,7 @@ They'll register their own account, then enter the code to join your channel.
 
 ### How Channels Work
 
-Every conversation in Haven happens inside a **channel**. Channels are like rooms: each has a unique 8-character code (e.g. `a3f8b2c1`). To get into a channel, you either create it or enter its code.
+Every conversation in Haven happens inside a **channel**. Channels are like rooms. To get into one, you create it, open an [invite link](#invite-links) to it, or someone who manages it adds you.
 
 ### Forum Channels 🗂️
 
@@ -229,29 +227,33 @@ Times show in each member's own time zone. An all-day event is a date, so it lan
 
 ### Creating Sub-Channels
 
-Right-click (or click ⋯) on any channel to create a **sub-channel** beneath it. Sub-channels appear indented under their parent with a `↳` icon. They have their own code and their own message history.
+Right-click (or click ⋯) on any channel to create a **sub-channel** beneath it. Sub-channels appear indented under their parent with a `↳` icon. They have their own message history.
 
-**When you create a sub-channel:**
-- All current parent channel members are **automatically added** to it
-- The sub-channel gets its own unique invite code
-- Max one level deep (no sub-sub-channels)
+A sub-channel goes one level deep, so it can't have sub-channels of its own. It starts with the permissions of the channel above it.
 
-**When someone joins a parent channel later:**
-- They're **automatically added** to all non-private sub-channels of that parent
-- They do NOT get access to private sub-channels (see below)
-
-### Private Sub-Channels 🔒
-
-When creating a sub-channel, check the **🔒 Private** checkbox. Private sub-channels:
-- Only add the **creator** as initial member (not all parent members)
-- Show a **🔒** icon instead of `↳` in the sidebar
-- Appear in *italic* text with reduced opacity
-- Can only be joined by entering the sub-channel's code directly
-- Are invisible to non-members (they won't see it in their channel list)
-
-Use private sub-channels for admin-only discussions, sensitive topics, or small breakout groups within a larger channel.
+Check **🔒 Private** when creating one to keep it to yourself and the people you let in. Private sub-channels show a 🔒 instead of `↳`.
 
 Any channel can be switched between private and public later from **Channel Functions → Private**. Going private keeps everyone who is already a member. Going public opens the channel to the whole server, history included.
+
+### Channel Permissions
+
+Right-click a channel and pick **Channel settings → Permissions** to decide who can see it and what they can do there. You can set it for **Everyone**, for a role, or for one person. It takes **Manage Access** in that channel, and you can only change what you may do there yourself, for roles and people below you.
+
+Each permission is allowed (✓), denied (✕) or left alone (/). When more than one says something, the first of these decides, for a yes and a no alike:
+
+1. What is set on the person
+2. The highest of their roles that says anything
+3. What is set for Everyone
+
+Where the channel says nothing, seeing it and writing in it are allowed, and everything else comes from the person's roles. Under each switch it says what applies now and why. The Owner and administrators can do everything in every channel.
+
+A permission that needs another one is switched off until that one is on, and says so. Your choice is remembered.
+
+- **Post in Existing Threads** lets people reply in threads that are already there, even where **Send Messages** is off.
+- **Create New Threads** lets them write the first reply under a message.
+- In a forum, a new topic takes **Send Messages**, and every reply to one takes **Post in Existing Threads**.
+
+**Sub-channels** follow the channel above them, and the window says "Syncing permissions with #parent". Changing anything on the sub-channel disconnects it. It keeps what it had as a starting point, and later changes to the parent pass it by. **Sync** puts it back, and replaces its own permissions with the parent's. If you remove someone from a channel and they can still open a disconnected sub-channel, Haven tells you.
 
 ---
 
@@ -295,31 +297,20 @@ Export files from DiscordChatExporter (JSON) work here too.
 
 ---
 
-## Join Code Settings (Admin)
+## Invite Links
 
-Each channel's invite code can be configured by admins. Click the **⚙️ gear icon** next to the channel code in the header.
+Invite links are the way into a server and its channels. Click **Invite** in the sidebar to make one: pick the channels it opens, how many people may use it, and when it stops working. Leave the channels empty and it opens the ones new members get.
 
-### Code Visibility
-| Setting | Behavior |
-|---------|----------|
-| **Public** | All members can see the channel code |
-| **Private** | Only admins see the code; others see `••••••••` |
+The same window lists the links that exist, with who made each one, when, and how often it was used. A link can be switched off, changed or deleted at any time. You see your own links; the admin and anyone with **Manage Server** see everyone's.
 
-### Code Mode
-| Setting | Behavior |
-|---------|----------|
-| **Static** | Code never changes |
-| **Dynamic** | Code automatically rotates based on a trigger |
+- Making links takes the **Invite Users** permission. On a new server everyone has it. Take it away under **Everyone** in the role settings if you'd rather decide who invites.
+- A link never opens a private channel. People are added to those one by one.
+- You can only put channels on a link that you can open yourself.
+- **Manage members** on a channel adds people without a link. Adding takes **Manage Channel Settings**, removing takes **Kick Users**.
 
-### Rotation Triggers (Dynamic mode only)
-| Trigger | Behavior |
-|---------|----------|
-| **Time-based** | Code rotates every X minutes |
-| **Join-based** | Code rotates after X new members join |
+### Coming from channel codes
 
-You can also click **Rotate Now** to manually change the code immediately.
-
-> 💡 Dynamic codes are great for public communities where you want to limit code sharing. Old codes stop working after rotation.
+Older versions gave every channel a code to type in. When you update, the code of each open channel becomes an invite link with that same code, and so do the server code and a custom link, so links you already shared keep working. They are listed as made from an old code, and can be switched off or deleted like any other. Channels whose code was hidden become private, and codes that changed by themselves are dropped.
 
 ---
 
@@ -1176,7 +1167,7 @@ conflict.
 - **Keep the bat window open**: closing it stops the server
 - **Your data is stored separately**: all messages, config, and uploads are in your data directory (`%APPDATA%\Haven` on Windows, `~/.haven` on Linux/macOS), not in the Haven code folder
 - **Back up your data directory**: copy it somewhere safe to preserve your chat history
-- **Channel codes are secrets**: treat them like passwords. Anyone with the code can join.
+- **Look over your invite links now and then**: anyone who has a link can use it until it runs out or you switch it off.
 
 ---
 

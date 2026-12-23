@@ -112,19 +112,6 @@
             </div>
           </div>
 
-          <div class="sidebar-section" data-mod-id="join" data-haven-region="join-channel">
-            <h5 class="section-label collapsible-section-toggle" id="join-section-toggle" style="cursor:pointer;user-select:none">
-              <span class="collapse-toggle-arrow" id="join-section-arrow">▾</span>
-              <span class="section-label-text" style="flex:1" data-i18n="app.sidebar.join_channel">Join a Channel</span>
-            </h5>
-            <div class="collapsible-section-body" id="join-section-body">
-              <div class="input-row">
-                <input type="text" id="channel-code-input" data-i18n-placeholder="app.sidebar.join_placeholder" placeholder="Enter code..." maxlength="8" spellcheck="false">
-                <button id="join-channel-btn" class="btn-sm btn-accent" data-i18n="app.sidebar.join_btn">Join</button>
-              </div>
-            </div>
-          </div>
-
           <div class="sidebar-section" id="admin-controls" data-mod-id="create" data-haven-region="create-channel" style="display: block;">
             <h5 class="section-label collapsible-section-toggle" id="create-section-toggle" style="cursor:pointer;user-select:none">
               <span class="collapse-toggle-arrow" id="create-section-arrow">▾</span>
@@ -150,10 +137,6 @@
               <label class="checkbox-row" data-i18n-title="app.sidebar.forum_hint" title="(each message starts a topic)" style="margin:2px 0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.8rem;opacity:0.8">
                 <input type="checkbox" id="new-channel-forum">
                 <span>🗂️ <span data-i18n="app.sidebar.forum_channel">Forum</span></span>
-              </label>
-              <label class="checkbox-row" id="new-channel-add-all-row" data-i18n-title="app.sidebar.add_all_hint" title="(everyone joins automatically)" style="margin:2px 0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.8rem;opacity:0.8">
-                <input type="checkbox" id="new-channel-add-all">
-                <span>👥 <span data-i18n="app.sidebar.add_all_members">Add all members</span></span>
               </label>
               <div id="temp-channel-duration-row" style="display:none;margin:4px 0 2px;padding-left:22px">
                 <div class="input-row" style="gap:6px;align-items:center">
@@ -353,10 +336,6 @@
           </div>
           <div class="header-actions-box" id="header-actions-box" style="display: flex;">
             <button id="thread-mentions-pill" class="icon-btn small thread-mentions-pill" data-i18n-title="header.thread_mentions" title="Mentions in threads" style="display:none">🔔 <span id="thread-mentions-pill-count">0</span></button>
-            <span class="channel-code-tag" id="channel-code-display" data-i18n-title="header.channel_code" title="Channel code">456b447e</span>
-            <button id="copy-code-btn" class="icon-btn small" data-i18n-title="header.copy_code" title="Copy code" style="display: inline-flex;">📋</button>
-            <button id="channel-code-settings-btn" class="icon-btn small" data-i18n-title="header.channel_code_settings" title="Channel code settings" style="display: inline-flex;">⚙️</button>
-            <span class="header-actions-divider"></span>
             <button id="search-toggle-btn" class="icon-btn small" data-i18n-title="header.search_messages" title="Search messages (Ctrl+F)">🔍</button>
             <button id="pinned-toggle-btn" class="icon-btn small" data-i18n-title="header.pinned_messages" title="Pinned messages" data-pin-count="0">📌</button>
             <button id="gallery-toggle-btn" class="icon-btn small" data-i18n-title="header.media_gallery" title="View files and media">🖼</button>
@@ -470,7 +449,7 @@
           <div class="welcome-content">
             <div class="welcome-icon">⬡</div>
             <h2 data-i18n="welcome.title">Welcome to Haven</h2>
-            <p data-i18n="welcome.subtitle">Join a channel with a code from your friends,
+            <p data-i18n="welcome.subtitle">Join a channel with an invite link from your friends,
 or create one if you're the admin.</p>
           </div>
         </div>
@@ -1380,7 +1359,7 @@ console.log(haven);</code></pre></div></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-security" style="display:none">🔒 <span data-i18n="settings.nav.security">Security</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-automod" style="display:none">🛡️ <span data-i18n="settings.nav.automod">Auto-Mod</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-whitelist" style="display:none">🚪 <span data-i18n="settings.nav.whitelist">Sign-ups</span></div>
-          <div class="settings-nav-item settings-nav-admin" data-target="section-invite" style="display:none">🌐 <span data-i18n="settings.nav.invite">Invite Code</span></div>
+          <div class="settings-nav-item settings-nav-admin" data-target="section-invite" style="display:none">🌐 <span data-i18n="settings.nav.invite">Invite Links</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-guests" style="display:none">👤 <span data-i18n="settings.nav.guests">Guest Access</span></div>
 
           <div class="settings-nav-group-label settings-nav-admin" style="display:none" data-i18n="settings.nav.group_content">Content</div>
@@ -2777,7 +2756,7 @@ stun:global.stun.twilio.com:3478" style="flex:1; resize:vertical; font-family:mo
               <span data-i18n="settings.admin.channel_creator_role_label">Role given to a channel's creator</span>
               <select id="channel-creator-role-select"><option value="default">Default (highest channel role)</option><option value="none">None</option></select>
             </label>
-            <small class="settings-hint" data-i18n="settings.admin.channel_creator_role_hint">When a non-admin who can create channels makes one, they are given this role inside that channel so they can manage it. Admins are never affected.</small>
+            <small class="settings-hint" data-i18n="settings.admin.channel_creator_role_hint">When someone who isn't an admin makes a channel, this is what they can do in it: the usual permissions for managing it, or what the chosen role can do. They don't get the role itself.</small>
           </div>
           <div id="roles-list-preview" style="margin-top:8px;">
           </div>
@@ -3249,35 +3228,12 @@ stun:global.stun.twilio.com:3478" style="flex:1; resize:vertical; font-family:mo
 
         <!-- invites -->
         <div class="admin-settings" id="section-invite" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
-          <h5 class="settings-section-subtitle invite-server-config">🌐 <span data-i18n="settings.admin.invite_title">Server Invite Code</span></h5>
-          <small class="settings-hint invite-server-config" data-i18n="settings.admin.invite_hint">A single code that adds people to every channel &amp; sub-channel on the server</small>
-          <div class="invite-server-config" style="margin-top:8px;">
-            <div id="server-code-display" style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-              <code id="server-code-value" style="font-family: monospace; font-size: 1rem; letter-spacing: 0.05em; opacity: 0.4;">-</code>
-              <button class="btn-sm" id="copy-server-code-btn" data-i18n-title="settings.admin.copy_code_title" title="Copy code">📋</button>
-            </div>
-            <div style="display:flex;gap:4px;">
-              <button class="btn-sm btn-accent" id="generate-server-code-btn" data-i18n="settings.admin.invite_generate_btn">Generate</button>
-              <button class="btn-sm" id="clear-server-code-btn" data-i18n="settings.admin.invite_clear_btn">Clear</button>
-            </div>
-          </div>
-          <div class="invite-server-config" style="margin-top:12px;">
-            <label class="select-row">
-              <span data-i18n="settings.admin.vanity_title">Vanity Invite Link</span>
-              <input type="text" id="vanity-code-input" maxlength="32" class="settings-text-input" style="max-width:160px" placeholder="my-server">
-            </label>
-            <small class="settings-hint" data-i18n-html="settings.admin.vanity_hint">Custom invite slug (3-32 chars, letters, numbers, hyphens, underscores). People can join via <code>/invite/your-slug</code></small>
-            <div style="display:flex;gap:4px;margin-top:4px">
-              <button class="btn-sm btn-accent" id="vanity-code-save-btn" data-i18n="modals.common.save">Save</button>
-              <button class="btn-sm" id="vanity-code-clear-btn" data-i18n="settings.admin.invite_clear_btn">Clear</button>
-            </div>
-          </div>
           <!-- (#5345) Default channels for invite-code joiners.
                Private channels are always excluded; this lets the admin
                narrow it further to a curated set of public channels. -->
           <div class="invite-server-config" style="margin-top:14px; padding-top:10px; border-top:1px dashed var(--border);">
-            <h6 style="margin:0 0 4px;font-size:0.85rem;font-weight:600" data-i18n="settings.admin.default_join_title">📋 Default channels for invite joiners</h6>
-            <small class="settings-hint" data-i18n-html="settings.admin.default_join_hint">Pick which public channels people land in when they use the invite code or vanity link. Private channels are <strong>never</strong> auto-joined regardless of selection. Leave everything checked to grant all public channels.</small>
+            <h6 style="margin:0 0 4px;font-size:0.85rem;font-weight:600" data-i18n="settings.admin.default_join_title">📋 Default channels for new members</h6>
+            <small class="settings-hint" data-i18n-html="settings.admin.default_join_hint">Pick which public channels new members land in. Private channels are <strong>never</strong> auto-joined regardless of selection. Leave everything checked to grant all public channels.</small>
             <div id="default-join-channels-list" style="margin-top:8px;max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px"><label style="display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.85rem">
         <input type="checkbox" class="default-join-channel-cb" data-cid="1" checked="">
         <span>#gallery</span>
@@ -3706,10 +3662,6 @@ stun:global.stun.twilio.com:3478" style="flex:1; resize:vertical; font-family:mo
         <span class="cfn-label">🔒 <span data-i18n="channel_functions.private">Private</span></span>
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
-      <div class="cfn-row" data-fn="role-gate" data-i18n-title="channel_functions.role_gate_hint" title="Holding the chosen roles is what gets you into this channel: any one of them, or all of them. People are added the moment they have the roles and taken out when they lose them. Anyone added by hand stays a member but only sees the channel while they hold the roles.">
-        <span class="cfn-label">🎟️ <span data-i18n="channel_functions.role_gate">Required roles</span></span>
-        <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
-      </div>
       <div class="cfn-row" data-fn="save-template" data-i18n-title="channel_functions.save_template_hint" title="Keep this channel's setup as a template in the Create Channel picker">
         <span class="cfn-label">💾 <span data-i18n="channel_functions.save_template">Save as template</span></span>
         <span class="cfn-badge cfn-off">→</span>
@@ -3744,10 +3696,6 @@ stun:global.stun.twilio.com:3478" style="flex:1; resize:vertical; font-family:mo
         <span class="cfn-label">📢 <span data-i18n="channel_functions.announcement">Announcement</span></span>
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
-      <div class="cfn-row" data-fn="default-role" data-i18n-title="channel_functions.default_role_hint" title="Role automatically assigned to channel members">
-        <span class="cfn-label">👑 <span data-i18n="channel_functions.default_role">Default Role</span></span>
-        <span class="cfn-badge cfn-off" data-i18n="channel_functions.none">None</span>
-      </div>
       <div class="cfn-divider cfn-afk-divider" style="display:none"></div>
       <div class="cfn-row cfn-afk-row" data-fn="afk-sub" style="display:none" data-i18n-title="channel_functions.afk_sub_hint" title="Designate a sub-channel as the AFK voice room: idle users are moved here">
         <span class="cfn-label">💤 <span data-i18n="channel_functions.afk_sub">AFK Sub</span></span>
@@ -3758,7 +3706,7 @@ stun:global.stun.twilio.com:3478" style="flex:1; resize:vertical; font-family:mo
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
     </div>
-    <button class="channel-ctx-item admin-only" data-action="channel-roles">👑 <span data-i18n="context_menu.channel.roles">Roles</span></button>
+    <button class="channel-ctx-item admin-only" data-action="channel-permissions">🔐 <span data-i18n="context_menu.channel.permissions">Permissions</span></button>
     <button class="channel-ctx-item admin-only" data-action="webhooks">🤖 <span data-i18n="context_menu.channel.webhooks">Webhooks</span></button>
     <hr class="channel-ctx-sep admin-only">
     <button class="channel-ctx-item admin-only danger" data-action="delete">🗑️ <span data-i18n="context_menu.channel.delete">Delete Channel</span></button>

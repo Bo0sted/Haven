@@ -5,8 +5,8 @@ const mediaGroup = require('../mediaGroup');
 const { looksEncrypted, isGroupEnvelope, sizeCeiling, sizeRefusal, editNeedsOriginalImage } = require('../messageLimits');
 const { getActiveMute, muteNotice, updateMessageContent } = require('../db/messagePosting');
 const { addReaction, removeReaction, listReactions } = require('../db/messageReactions');
-const { messageChannel, messageChannelMember, messageForAction, messageAuthor,
-        ownDeleteOverride, deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt,
+const { messageChannel, messageForAction, messageAuthor,
+        deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt,
         setProtection, listPins, formatPins } = require('../db/messageManagement');
 const protectedMessages = require('../protectedMessages');
 const createPermissions = require('./asyncPermissions');
@@ -23,14 +23,9 @@ async function lockChannel(tx, user, code, messageId, { pinning = false, require
   // messages in the same channel.
   const channel = await messageChannel(tx, code, { messageId, pinning });
   if (!channel) return;
-  if (requireMember || !user.isAdmin || channel.is_dm) {
-    const member = await messageChannelMember(tx, channel.id, user.id);
-    if (!member) throw new Error('Not a member of this channel');
-  }
   const permissions = createPermissions(tx);
-  if (!user.isAdmin && !await permissions.roleGateAllows(user.id, channel)) {
-    throw new Error('This channel needs a role you do not hold');
-  }
+  const refusal = await (requireMember ? permissions.memberRefusal : permissions.openRefusal)(user, channel.id);
+  if (refusal) throw new Error(refusal);
   if (channel.is_group) throw new Error(unavailable);
   return { channel, permissions };
 }
@@ -199,9 +194,7 @@ function createPostgresMessageActions(io, db, channelMembers) {
       if (own && !user.isAdmin) {
         // Owners can delete by default. Only an explicit deny in this
         // channel's role chain (or a server-wide deny) takes that away.
-        const chain = await permissions.getChannelRoleChain(channel.id);
-        const deny = await ownDeleteOverride(tx, user.id, chain);
-        if (deny?.allowed === 0) throw new Error("You don't have permission to delete messages");
+        if (await permissions.isDenied(user.id, 'delete_own_messages', channel.id)) throw new Error("You don't have permission to delete messages");
       } else if (!own) {
         let allowed = !channel.is_dm && (user.isAdmin || await permissions.userHasPermission(user.id, 'delete_message', channel.id));
         if (!allowed && !channel.is_dm && await permissions.userHasPermission(user.id, 'delete_lower_messages', channel.id)) {

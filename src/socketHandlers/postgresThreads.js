@@ -3,6 +3,7 @@
 const createPermissions = require('./asyncPermissions');
 const { messageChannel, messageChannelMember } = require('../db/messageManagement');
 const { reactionsForMessages, reactionsByMessage } = require('../db/messageReactions');
+const { threadPermissionAsync } = require('../threadPosting');
 const {
   threadParent, threadMessages, threadReplyContexts, threadReplyTarget, insertThreadReply,
   threadSummaries, channelThreads, formatChannelThreads, formatThreadParent, formatThreadMessage,
@@ -21,10 +22,9 @@ function checkThreadChannel(channel) {
   if (channel.is_group) throw new Error('This channel type is not available on this server yet');
 }
 
-async function checkAccess(tx, user, channel, permissions) {
-  if (user.isAdmin) return;
-  if (!await messageChannelMember(tx, channel.id, user.id)) throw new Error('Not a member of this channel');
-  if (!await permissions.roleGateAllows(user.id, channel)) throw new Error('This channel needs a role you do not hold');
+async function checkAccess(user, channel, permissions) {
+  const refusal = await permissions.openRefusal(user, channel.id);
+  if (refusal) throw new Error(refusal);
 }
 
 function emitThreadRead(io, socket, channelCode, parentId) {
@@ -67,7 +67,7 @@ function createPostgresThreads(io, db, posting, channelMembers) {
       const channel = await messageChannel(tx, code);
       if (!channel) throw new Error('Channel not found');
       checkThreadChannel(channel);
-      await checkAccess(tx, socket.user, channel, createPermissions(tx));
+      await checkAccess(socket.user, channel, createPermissions(tx));
       const rows = await channelThreads(tx, channel.id);
       const unread = await threadNotify.newCounts(tx, socket.user.id, rows.map(row => ({ id: row.id, userId: row.user_id })), channel.id);
       return { channelCode: channel.code, threads: formatChannelThreads(rows, unread) };
@@ -88,7 +88,7 @@ function createPostgresThreads(io, db, posting, channelMembers) {
       const channel = await messageChannel(tx, null, { messageId: parentId });
       if (!channel) return;
       checkThreadChannel(channel);
-      await checkAccess(tx, socket.user, channel, createPermissions(tx));
+      await checkAccess(socket.user, channel, createPermissions(tx));
       const parent = await threadParent(tx, parentId, { channelId: channel.id });
       if (!parent) return;
 
@@ -151,7 +151,8 @@ function createPostgresThreads(io, db, posting, channelMembers) {
           maxChars: parseInt(saved.max_message_chars, 10) || 2000, maxAttachments: saved.max_attachments,
         });
         if (why) throw new Error(why);
-        const skips = await posting.checkChannelPosting(tx, socket, channel, permissions, saved);
+        const skips = await posting.checkChannelPosting(tx, socket, channel, permissions, saved,
+          await threadPermissionAsync(tx, { id: parentId, is_forum: channel.is_forum }));
         if (skips === null) return;
         const content = await posting.cleanRoomText(tx, data, picked.content, user, channel, permissions, saved, skips, { thread: true });
         if (!content) return;

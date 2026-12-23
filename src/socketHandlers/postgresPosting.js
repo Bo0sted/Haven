@@ -3,6 +3,7 @@
 const { generateChannelCode } = require('../auth');
 const automod = require('../automod');
 const mediaGroup = require('../mediaGroup');
+const threadPosting = require('../threadPosting');
 const { looksEncrypted, isGroupEnvelope, sizeCeiling, sizeRefusal } = require('../messageLimits');
 const { takeSilent } = require('../silentMessages');
 const { parseSlash } = require('../slashParse');
@@ -103,7 +104,7 @@ function createPostgresPosting(io, db, readPositions, channelMembers) {
     }
   }
 
-  async function checkChannelPosting(tx, socket, channel, permissions, saved) {
+  async function checkChannelPosting(tx, socket, channel, permissions, saved, needs = 'send_messages') {
     const user = socket.user;
     if (!channel.is_dm) {
       // Timeout changes lock this account through commit. Once we hold the
@@ -112,8 +113,8 @@ function createPostgresPosting(io, db, readPositions, channelMembers) {
       const mute = muteNotice(await getActiveMute(tx, user.id));
       if (mute) throw new Error(mute);
     }
-    if (!user.isAdmin && !await permissions.roleGateAllows(user.id, channel)) {
-      throw new Error('This channel needs a role you do not hold');
+    if (!await permissions.userHasPermission(user.id, 'see_channel', channel.id)) {
+      throw new Error('You no longer have access to this channel');
     }
     const skips = { filter: false, slowMode: false };
     if (!user.isAdmin && (saved.automod_enabled === 'true' || channel.slow_mode_interval > 0)) {
@@ -121,9 +122,8 @@ function createPostgresPosting(io, db, readPositions, channelMembers) {
       skips.slowMode = await permissions.userHasPermission(user.id, 'skip_slow_mode', channel.id);
     }
     if (!channel.is_self_dm && refuseYoungAccount(socket, saved, skips.filter)) return null;
-    if (channel.read_only === 1 && !user.isAdmin &&
-        !await permissions.userHasPermission(user.id, 'read_only_override', channel.id)) {
-      throw new Error('This channel is read-only');
+    if (!await permissions.userHasPermission(user.id, needs, channel.id)) {
+      throw new Error(threadPosting.REFUSALS[needs] || 'This channel is read-only');
     }
     if (channel.text_enabled === 0) throw new Error('Text messages are disabled in this channel');
     return skips;

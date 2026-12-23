@@ -14,63 +14,46 @@
 //     the channels they are in, and those you may add them to or take
 //     them out of. Changes go through update-channel-members.
 //
-// Who may add: the admin, Invite Users or Manage Server on a public channel,
-// and on a private one whoever may invite to it one by one (its creator or a
-// moderator there), since it is the same as inviting each of them. Banned
-// people are left out, and guests too unless the admin does it.
-//
-// Who may remove: whoever may add (what you can add you can take out again),
-// and anyone with Kick in the channel. Nobody removes themselves here, and
-// only the admin removes an admin or a guest. A private channel's creator may
-// remove anyone else; everyone else only people ranked below them.
+// Who may add and who may remove is in channelAccess.js (memberRules). Banned
+// people are left out, and guests too unless the admin does it. Nobody
+// removes themselves here, only the admin removes a guest, and everyone but
+// the Owner removes only people ranked below them.
 //
 // add-all-members takes what the switch at creation takes and stays out of
-// private channels. The people added get the channel in their list straight
-// away, the people removed lose it, and the member list is drawn again.
+// private channels: it brings back whoever may see the channel and is not in
+// it. The people added get the channel in their list straight away, the
+// people removed lose it, and the member list is drawn again.
 
-const { reachableChannelByCode } = require('./channelAccess');
+const { reachableChannelByCode, closedChannel, memberRules, stillInside } = require('./channelAccess');
+const accessLists = require('../accessLists');
 const { removeChannelMember } = require('../channelMemberRemoval');
 
 const MAX_IDS = 10000;
 const idList = (v) => (Array.isArray(v) && v.length <= MAX_IDS && v.every(Number.isInteger) ? [...new Set(v)] : null);
 
 module.exports = function register(socket, ctx) {
-  const { io, db, userHasPermission, getUserEffectiveLevel, broadcastChannelLists, emitOnlineUsers, logAudit, rotatePrivateCodesAfterRemoval } = ctx;
+  const { io, db, getUserEffectiveLevel, broadcastChannelLists, emitOnlineUsers, logAudit } = ctx;
   const audit = typeof logAudit === 'function' ? logAudit : () => {};
 
   socket.on('add-all-members', (data, callback) => {
     const cb = typeof callback === 'function' ? callback : () => {};
     const code = data && typeof data.code === 'string' ? data.code.trim() : '';
     if (!/^[a-f0-9]{8}$/i.test(code)) return cb({ error: 'Invalid channel' });
-    const allowed = socket.user.isAdmin || userHasPermission(socket.user.id, 'invite_users')
-      || userHasPermission(socket.user.id, 'manage_server');
-    if (!allowed) return cb({ error: "You don't have permission to add members" });
     const channel = socket.user.isAdmin
       ? db.prepare('SELECT * FROM channels WHERE code = ?').get(code)
       : reachableChannelByCode(ctx, socket.user, code);
     if (!channel || channel.is_dm) return cb({ error: 'Channel not found' });
-    if (channel.is_private) return cb({ error: 'A private channel stays invite-only' });
-    // A hidden-code channel, or a sub-channel under a private or hidden-code
-    // one, is private to everyone but the admin, as invite-to-channel has it.
-    if (!socket.user.isAdmin) {
-      const parent = channel.parent_channel_id
-        ? db.prepare('SELECT is_private, code_visibility FROM channels WHERE id = ?').get(channel.parent_channel_id)
-        : null;
-      if (channel.code_visibility === 'private' || (parent && (parent.is_private || parent.code_visibility === 'private'))) {
-        return cb({ error: 'A private channel stays invite-only' });
-      }
-    }
+    if (!memberRules(ctx, socket.user, channel).canAdd) return cb({ error: "You don't have permission to add members" });
+    if (closedChannel(db, channel.id)) return cb({ error: 'A private channel stays invite-only' });
 
     let added = 0;
     try {
-      const insert = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)');
-      db.transaction(() => {
-        for (const u of db.prepare('SELECT id, is_guest FROM users WHERE id NOT IN (SELECT user_id FROM bans)').all()) {
-          // A guest only uses the channels the admin opened to guests.
-          if (u.is_guest && !socket.user.isAdmin) continue;
-          added += insert.run(channel.id, u.id).changes;
-        }
-      })();
+      added = accessLists.letBackIn(db, channel.id).filter(c => c.joined && c.channelId === channel.id).length;
+      // A guest only uses the channels the admin opened to guests.
+      if (socket.user.isAdmin) {
+        added += db.prepare(`INSERT OR IGNORE INTO channel_members (channel_id, user_id)
+          SELECT ?, id FROM users WHERE is_guest = 1 AND id NOT IN (SELECT user_id FROM bans)`).run(channel.id).changes;
+      }
     } catch (err) {
       console.error('[add-all-members] failed:', err.message);
       return cb({ error: 'Could not add everyone' });
@@ -93,19 +76,8 @@ module.exports = function register(socket, ctx) {
       ? db.prepare('SELECT * FROM channels WHERE code = ?').get(code)
       : reachableChannelByCode(ctx, socket.user, code);
     if (!channel || channel.is_dm) return null;
-    if (socket.user.isAdmin) return { channel, canAdd: true, canRemove: true, creator: false };
-    const parent = channel.parent_channel_id
-      ? db.prepare('SELECT created_by, is_private, code_visibility FROM channels WHERE id = ?').get(channel.parent_channel_id)
-      : null;
-    const isPrivate = channel.is_private || channel.code_visibility === 'private'
-      || !!(parent && (parent.is_private || parent.code_visibility === 'private'));
-    const creator = isPrivate && (channel.created_by === socket.user.id || !!(parent && parent.created_by === socket.user.id));
-    const kick = !!userHasPermission(socket.user.id, 'kick_user', channel.id);
-    const canAdd = isPrivate
-      ? creator || kick
-      : !!(userHasPermission(socket.user.id, 'invite_users') || userHasPermission(socket.user.id, 'manage_server'));
-    const canRemove = canAdd || kick;
-    return canAdd || canRemove ? { channel, canAdd, canRemove, creator } : null;
+    const { canAdd, canRemove } = memberRules(ctx, socket.user, channel);
+    return canAdd || canRemove ? { channel, canAdd, canRemove } : null;
   }
 
   // The channel, if this person may add people to it, else null.
@@ -118,24 +90,20 @@ module.exports = function register(socket, ctx) {
   function removable(a, target, myLevel) {
     if (!a.canRemove || target.id === socket.user.id) return false;
     if (target.is_admin || (target.is_guest && !socket.user.isAdmin)) return false;
-    if (a.creator) return true;
-    return getUserEffectiveLevel(target.id, a.channel.id) < myLevel;
+    return socket.user.isOwner || getUserEffectiveLevel(target.id) < myLevel;
   }
 
   function addMembers(channel, ids) {
     const addedIds = [];
     const lookup = db.prepare(`SELECT u.id, u.is_guest, (b.id IS NOT NULL) AS banned
       FROM users u LEFT JOIN bans b ON b.user_id = u.id WHERE u.id = ?`);
-    const insert = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)');
-    // A top-level channel brings its public sub-channels along, as an invite does.
-    const subs = channel.parent_channel_id ? []
-      : db.prepare('SELECT id FROM channels WHERE parent_channel_id = ? AND is_private = 0').all(channel.id);
+    const member = db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?');
     db.transaction(() => {
       for (const id of ids) {
         const u = lookup.get(id);
         if (!u || u.banned || (u.is_guest && !socket.user.isAdmin)) continue;
-        if (!insert.run(channel.id, id).changes) continue;
-        for (const sub of subs) insert.run(sub.id, id);
+        if (member.get(channel.id, id)) continue;
+        accessLists.addPerson(db, channel.id, id);
         addedIds.push(id);
       }
     })();
@@ -172,7 +140,7 @@ module.exports = function register(socket, ctx) {
         if (!roleIds.has(r.user_id)) roleIds.set(r.user_id, []);
         roleIds.get(r.user_id).push(r.role_id);
       }
-      const myLevel = getUserEffectiveLevel(socket.user.id, channel.id);
+      const myLevel = getUserEffectiveLevel(socket.user.id);
       const users = db.prepare(`
         SELECT id, username, display_name, is_guest, is_admin FROM users
         WHERE id NOT IN (SELECT user_id FROM bans) ORDER BY LOWER(COALESCE(display_name, username))
@@ -207,7 +175,7 @@ module.exports = function register(socket, ctx) {
       for (const ch of db.prepare('SELECT id, code, name, parent_channel_id FROM channels WHERE is_dm = 0 ORDER BY position, name').all()) {
         const a = access(ch.code);
         const inChannel = inIds.has(ch.id);
-        const myLevel = getUserEffectiveLevel(socket.user.id, ch.id);
+        const myLevel = getUserEffectiveLevel(socket.user.id);
         const canAdd = !!a && a.canAdd && !inChannel;
         const canRemove = !!a && inChannel && removable(a, target, myLevel);
         // Channels they are in are listed when this person can see them,
@@ -269,7 +237,7 @@ module.exports = function register(socket, ctx) {
     try {
       if (add.length) addedIds = addMembers(channel, add);
       if (remove.length) {
-        const myLevel = getUserEffectiveLevel(socket.user.id, channel.id);
+        const myLevel = getUserEffectiveLevel(socket.user.id);
         const member = db.prepare(`SELECT u.id, u.is_admin, u.is_guest FROM users u
           JOIN channel_members cm ON cm.user_id = u.id AND cm.channel_id = ? WHERE u.id = ?`);
         for (const id of remove) {
@@ -286,16 +254,13 @@ module.exports = function register(socket, ctx) {
 
     if (addedIds.length) announceAdded(channel, addedIds);
     if (removedIds.length) {
-      if (typeof rotatePrivateCodesAfterRemoval === 'function') rotatePrivateCodesAfterRemoval(channel.id);
       audit({ actor: socket.user, action: 'channel_remove_members', target_type: 'channel',
         target_id: channel.id, target_name: channel.name, details: { removed: removedIds.length } });
     }
     if (addedIds.length || removedIds.length) {
       broadcastChannelLists();
-      // The code may have rotated with the removals.
-      const now = db.prepare('SELECT code FROM channels WHERE id = ?').get(channel.id);
-      emitOnlineUsers(now ? now.code : channel.code);
+      emitOnlineUsers(channel.code);
     }
-    cb({ success: true, added: addedIds.length, removed: removedIds.length });
+    cb({ success: true, added: addedIds.length, removed: removedIds.length, stillIn: stillInside(ctx, socket.user, channel.id, removedIds) });
   });
 };

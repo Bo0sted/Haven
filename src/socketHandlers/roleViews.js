@@ -3,6 +3,8 @@
 const { isInt } = require('./helpers');
 const createAsyncPermissions = require('./asyncPermissions');
 const { OWNER_RANK } = require('../roleOrder');
+const { LIST_OF } = require('../access');
+const everyone = require('../everyone');
 
 // One pg client owns the snapshot and takes one query at a time. SQLite
 // runs the same reads and replies before another socket event can intervene.
@@ -67,7 +69,7 @@ function channelMemberRoles(db, code) {
   });
 }
 
-function permissionPanelUsers(db) {
+function permissionPanelUsers(db, base) {
   const order = db.kind === 'postgres' ? 'LOWER(COALESCE(display_name, username))' : '"displayName" COLLATE NOCASE';
   const people = () => db.prepare(`
     SELECT id, username, COALESCE(display_name, username) AS "displayName", avatar, avatar_shape, is_admin, is_bot, is_guest
@@ -92,7 +94,7 @@ function permissionPanelUsers(db) {
     const perms = Map.groupBy(allowed, p => p.user_id);
     const changes = Map.groupBy(custom, o => o.user_id);
     return users.map(u => {
-      const effective = new Set((perms.get(u.id) || []).map(p => p.permission));
+      const effective = new Set([...(u.is_guest ? [] : base), ...(perms.get(u.id) || []).map(p => p.permission)]);
       const exceptions = {};
       for (const o of changes.get(u.id) || []) {
         if (o.allowed === 1) effective.add(o.permission);
@@ -110,14 +112,15 @@ function permissionPanelUsers(db) {
 }
 
 function permissionPanel(db) {
-  return readRows(db, [() => rolesWithPermissions(db)], roles => {
+  return readRows(db, [() => rolesWithPermissions(db), () => db.prepare(everyone.LIST).all()], (roles, all) => {
+    const base = all.map(r => r.permission);
     // The role menu can still show the roles if the people fail to load.
     function usersFailed(err) {
       console.error('get-perm-panel users error:', err);
-      return { roles, users: [] };
+      return { roles, everyone: base, users: [] };
     }
     try {
-      const panel = readRows(db, [() => permissionPanelUsers(db)], users => ({ roles, users }));
+      const panel = readRows(db, [() => permissionPanelUsers(db, base)], users => ({ roles, everyone: base, users }));
       return db.kind === 'postgres' ? panel.catch(usersFailed) : panel;
     } catch (err) { return usersFailed(err); }
   });
@@ -221,17 +224,17 @@ function assignmentMembers(db, caller, view, rolePerms) {
   });
 }
 
+// The channels these roles open. Anyone may look that up for a group, which
+// people join by themselves.
 function roleChannelAccess(db, roleIds, canManage) {
   const marks = roleIds.map(() => '?').join(',');
   const groups = () => canManage || db.prepare(`SELECT id FROM roles WHERE id IN (${marks}) AND level = 0`).all(...roleIds);
   return readRows(db, [groups], valid => {
     if (!canManage && valid.length !== roleIds.length) return { error: 'You cannot view this role' };
-    const filter = `role_id IN (${marks})` + (canManage ? '' : ' AND grant_on_promote <> 0');
-    const granted = canManage ? '' : `AND id IN (SELECT channel_id FROM role_channel_access WHERE ${filter})`;
-    const access = () => db.prepare(`SELECT role_id, channel_id, grant_on_promote, revoke_on_demote FROM role_channel_access
-      WHERE ${filter}`).all(...roleIds);
+    const opens = `FROM channel_access a JOIN channels c ON a.channel_id = ${LIST_OF} WHERE a.permission = 'see_channel' AND a.allowed = 1 AND a.role_id IN (${marks})`;
+    const access = () => db.prepare(`SELECT a.role_id, c.id AS channel_id ${opens}`).all(...roleIds);
     const channels = () => db.prepare(`SELECT id, name, parent_channel_id, is_dm, is_private, position FROM channels
-      WHERE is_dm = 0 ${granted} ORDER BY parent_channel_id IS NOT NULL, position NULLS FIRST, name`).all(...(canManage ? [] : roleIds));
+      WHERE is_dm = 0 AND id IN (SELECT c.id ${opens}) ORDER BY parent_channel_id IS NOT NULL, position NULLS FIRST, name`).all(...roleIds);
     return readRows(db, [access, channels], (access, channels) => ({ success: true, access, channels }));
   });
 }

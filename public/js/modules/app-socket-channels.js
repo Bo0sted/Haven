@@ -85,7 +85,7 @@ _listenChannelsAndMessages() {
     // (covers cases where initial push arrived before DOM was ready)
     this.socket.emit('get-voice-counts');
 
-    // Auto-join via invite link (vanity code or channel code in query param)
+    // Opened from an invite link
     const urlParams = new URLSearchParams(window.location.search);
     const inviteCode = urlParams.get('invite');
     if (inviteCode && !this._inviteHandled) {
@@ -125,8 +125,6 @@ _listenChannelsAndMessages() {
     if (activeRotation) {
       const updated = channels.find(c => c.id === activeRotation.channelId);
       if (updated) {
-        const codeDisplay = document.getElementById('channel-code-display');
-        if (codeDisplay) codeDisplay.textContent = updated.display_code || updated.code;
         this.socket.emit('enter-channel', { code: this.currentChannel });
         this._oldestMsgId = null;
         this._noMoreHistory = false;

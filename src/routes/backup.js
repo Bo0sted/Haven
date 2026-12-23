@@ -98,7 +98,7 @@ module.exports = function registerBackup(deps) {
         archive.append(Buffer.from(JSON.stringify(manifest, null, 2)), { name: 'manifest.json' });
 
         const structureTables = [];
-        if (has('channels')) structureTables.push('channels', 'roles', 'role_permissions', 'user_roles', 'channel_members');
+        if (has('channels')) structureTables.push('channels', 'roles', 'role_permissions', 'everyone_permissions', 'user_roles', 'channel_members', 'channel_access', 'channel_left');
         if (has('users')) structureTables.push('users');
         if (has('settings')) structureTables.push('server_settings', 'whitelist');
 

@@ -83,3 +83,13 @@ test('a role deleted on either side is gone, and new ones stay', () => {
   assert.equal(out.auto, -1);
   assert.equal(merge(base, base, fromPanel({ roles: [], users: [] })).auto, null);
 });
+
+test('Everyone is edited like a role, but is in no list', () => {
+  const base = fromPanel({ ...panel(), everyone: ['use_voice', 'use_tts'] }), mine = copy(base), theirs = copy(base);
+  assert.ok(!ranked(base).includes(0) && base.roles.every(r => !r.everyone));
+  mine.everyone.perms = ['use_voice', 'pin_message'];
+  assert.deepEqual(plain(changes(base, mine)).map(c => [c.type, c.role.everyone, c.perm, c.on]),
+    [['perm', true, 'pin_message', true], ['perm', true, 'use_tts', false]]);
+  theirs.everyone.perms = ['use_voice', 'use_tts', 'ban_user'];
+  assert.deepEqual(plain(merge(base, mine, theirs).everyone.perms).sort(), ['ban_user', 'pin_message', 'use_voice']);
+});

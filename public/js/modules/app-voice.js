@@ -34,7 +34,7 @@ async _joinVoice() {
     this._showToast(t('voice.disabled'), 'error');
     return;
   }
-  if (!this.user?.isAdmin && !this.user?.isGuest && !this._hasPerm('use_voice')) {
+  if (!this.user?.isGuest && !this._hasPermHere('use_voice')) {
     this._showToast(t('voice.no_permission'), 'error');
     return;
   }
@@ -317,7 +317,7 @@ _voiceJoinAvailable() {
   if (ch && ch.voice_enabled === 0) return false;
   // Guests hold no roles, so voice for them is one server switch (#5687).
   if (this.user?.isGuest) return this.serverSettings?.guests_allow_voice !== 'false';
-  return !!(this.user?.isAdmin || this._hasPerm('use_voice'));
+  return !!this._hasPermHere('use_voice');
 },
 
 // The stream, camera and Listen Together buttons follow the voice room you

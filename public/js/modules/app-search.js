@@ -526,7 +526,7 @@ _sfpRenderList(type, term) {
   } else if (type === 'in') {
     entries = (this.channels || [])
       .filter(c => c && !c.is_dm)
-      .map(c => ({ label: `#${c.name}`, sub: `(${c.display_code || c.code})`, token: `in:#${c.code}`, key: c.name || '' }))
+      .map(c => ({ label: `#${c.name}`, sub: this.channels.find(p => p.id === c.parent_channel_id)?.name || '', token: `in:#${c.code}`, key: c.name || '' }))
       .filter(e => !p || e.key.toLowerCase().startsWith(p));
   } else if (type === 'has') {
     entries = SEARCH_HAS_OPTIONS
@@ -657,7 +657,7 @@ _searchRenderPanel() {
         // Channel header per result (public/global search). DM local results
         // have no channel, so it's omitted there.
         const chan = r.channel_code
-          ? `<div class="search-result-channel">#${this._escapeHtml(r.channel_name || r.channel_code)} <span class="search-result-channel-code">(${this._escapeHtml(r.channel_code)})</span></div>`
+          ? `<div class="search-result-channel">#${this._escapeHtml(r.channel_name || r.channel_code)}</div>`
           : '';
         // Display-only thread badge on results that are thread parents. The
         // server attaches thread_count (a grouped COUNT); users open it by
@@ -802,7 +802,7 @@ _searchShowContextMenu(e, item) {
   if (!msgId || !code) return;
   const isOwn = String(item.dataset.userId) === String(this.user?.id);
   const canShareLink = !!this._canShareChannelLink?.(code);
-  const canDelete = isOwn || this._canDeleteOthers();
+  const canDelete = isOwn || this._canDeleteOthers(code);
 
   const items = [];
   if (canShareLink) items.push(`<button class="channel-ctx-item" data-action="copy-link">🔗 <span>${t('msg_toolbar.copy_link')}</span></button>`);

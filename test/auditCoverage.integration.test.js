@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createHarness, wait } = require('./socketServerHarness');
+const joinChannel = require('./joinChannel');
 
 const h = createHarness(3504, 'audit-coverage');
 
@@ -29,7 +30,7 @@ test('moderator actions are on the audit log', async () => {
   const made = h.next(A, 'channels-list', (chs) => Array.isArray(chs) && chs.some((c) => c.name === 'lobby'));
   A.emit('create-channel', { name: 'lobby' });
   const lobby = (await made).find((c) => c.name === 'lobby');
-  B.emit('join-channel', { code: lobby.code });
+  joinChannel(A, B, lobby.code);
   await wait(300);
   A.emit('enter-channel', { code: lobby.code });
   B.emit('enter-channel', { code: lobby.code });

@@ -20,4 +20,4 @@ const ALL = `SELECT u.id FROM users u WHERE ${ADMINISTRATOR}`;
 const isAdministrator = (db, userId) => !!db.prepare(ONE).get(userId);
 const administratorIds = (db) => new Set(db.prepare(ALL).all().map(r => r.id));
 
-module.exports = { ONE, isAdministrator, administratorIds };
+module.exports = { ONE, ALL, isAdministrator, administratorIds };

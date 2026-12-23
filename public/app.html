@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Haven</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cG9seWdvbiBwb2ludHM9IjUwLDMgOTMsMjggOTMsNzIgNTAsOTcgNyw3MiA3LDI4IiBmaWxsPSJub25lIiBzdHJva2U9IiM2YjRmZGIiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjx0ZXh0IHg9IjUwIiB5PSI2MyIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkFyaWFsLEhlbHZldGljYSxzYW5zLXNlcmlmIiBmb250LXdlaWdodD0iYm9sZCIgZm9udC1zaXplPSIzOCIgZmlsbD0iIzZiNGZkYiIgb3BhY2l0eT0iMC45NSI+SDwvdGV4dD48L3N2Zz4=">
-  <link rel="stylesheet" href="/css/style.css?v=4.33.8000">
+  <link rel="stylesheet" href="/css/style.css?v=4.33.8004">
   <script src="/js/theme-compat.js?v=4.24.18"></script>
   <script src="/js/theme-init.js?v=4.27.771"></script>
 </head>
@@ -81,20 +81,6 @@
             </div>
           </div>
 
-          <div class="sidebar-section" data-mod-id="join" data-haven-region="join-channel">
-            <h5 class="section-label collapsible-section-toggle" id="join-section-toggle" style="cursor:pointer;user-select:none">
-              <span class="collapse-toggle-arrow" id="join-section-arrow">▾</span>
-              <span class="section-label-text" style="flex:1" data-i18n="app.sidebar.join_channel">Join a Channel</span>
-            </h5>
-            <div class="collapsible-section-body" id="join-section-body">
-              <div class="input-row">
-                <input type="text" id="channel-code-input"
-                       data-i18n-placeholder="app.sidebar.join_placeholder" placeholder="Enter code..." maxlength="8" spellcheck="false">
-                <button id="join-channel-btn" class="btn-sm btn-accent" data-i18n="app.sidebar.join_btn">Join</button>
-              </div>
-            </div>
-          </div>
-
           <div class="sidebar-section" id="admin-controls" data-mod-id="create" data-haven-region="create-channel" style="display:none">
             <h5 class="section-label collapsible-section-toggle" id="create-section-toggle" style="cursor:pointer;user-select:none">
               <span class="collapse-toggle-arrow" id="create-section-arrow">▾</span>
@@ -125,10 +111,6 @@
               <label class="checkbox-row" data-i18n-title="app.sidebar.calendar_hint" title="A month of events instead of messages" style="margin:2px 0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.8rem;opacity:0.8">
                 <input type="checkbox" id="new-channel-calendar">
                 <span>📅 <span data-i18n="app.sidebar.calendar_channel">Calendar</span></span>
-              </label>
-              <label class="checkbox-row" id="new-channel-add-all-row" data-i18n-title="app.sidebar.add_all_hint" title="Everyone joins automatically" style="margin:2px 0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.8rem;opacity:0.8">
-                <input type="checkbox" id="new-channel-add-all">
-                <span>👥 <span data-i18n="app.sidebar.add_all_members">Add all members</span></span>
               </label>
               <!-- Set before anyone can post (app-role-tools.js reads these) -->
               <details class="new-channel-more" id="new-channel-more">
@@ -372,10 +354,6 @@
           </div>
           <div class="header-actions-box" id="header-actions-box" style="display:none">
             <button id="thread-mentions-pill" class="icon-btn small thread-mentions-pill" data-i18n-title="header.thread_mentions" title="Mentions in threads" style="display:none">🔔 <span id="thread-mentions-pill-count">0</span></button>
-            <span class="channel-code-tag" id="channel-code-display" data-i18n-title="header.channel_code" title="Channel code"></span>
-            <button id="copy-code-btn" class="icon-btn small" data-i18n-title="header.copy_code" title="Copy code" data-i18n-aria-label="header.copy_code" aria-label="Copy code">📋</button>
-            <button id="channel-code-settings-btn" class="icon-btn small" data-i18n-title="header.channel_code_settings" title="Channel code settings" data-i18n-aria-label="header.channel_code_settings" aria-label="Channel code settings">⚙️</button>
-            <span class="header-actions-divider"></span>
             <button id="search-toggle-btn" class="icon-btn small" data-i18n-title="header.search_messages" title="Search messages (Ctrl+F)" data-i18n-aria-label="header.search_messages" aria-label="Search messages (Ctrl+F)">🔍</button>
             <button id="pinned-toggle-btn" class="icon-btn small" data-i18n-title="header.pinned_messages" title="Pinned messages" data-i18n-aria-label="header.pinned_messages" aria-label="Pinned messages">📌</button>
             <button id="gallery-toggle-btn" class="icon-btn small" data-i18n-title="header.media_gallery" title="View files & media" data-i18n-aria-label="header.media_gallery" aria-label="View files & media">🖼</button>
@@ -490,7 +468,7 @@
           <div class="welcome-content">
             <div class="welcome-icon">⬡</div>
             <h2 data-i18n="welcome.title">Welcome to Haven</h2>
-            <p data-i18n="welcome.subtitle">Join a channel with a code from your friends,<br>
+            <p data-i18n="welcome.subtitle">Join a channel with an invite link from your friends,<br>
                or create one if you're the admin.</p>
           </div>
         </div>
@@ -1078,11 +1056,11 @@
           <div id="wizard-channel-result" style="display:none">
             <div class="wizard-check" id="wizard-channel-created">✅ <span data-i18n="modals.wizard.channel_created">Channel created!</span></div>
             <div class="wizard-code-display">
-              <span data-i18n="modals.wizard.invite_code">Invite code:</span>
-              <code id="wizard-channel-code"></code>
+              <span data-i18n="modals.wizard.invite_link">Invite link:</span>
+              <code id="wizard-invite-link"></code>
               <button id="wizard-copy-code" class="wizard-btn-small" data-i18n="modals.wizard.copy_btn">Copy</button>
             </div>
-            <span class="wizard-hint" data-i18n="modals.wizard.share_hint">Share this code with friends so they can join this channel.</span>
+            <span class="wizard-hint" data-i18n="modals.wizard.share_link_hint">Share this link with friends so they can join.</span>
           </div>
         </div>
 
@@ -1116,7 +1094,7 @@
               <li><span data-i18n="modals.wizard.step_browser_prefix">They open</span> <code id="wizard-final-url">https://YOUR_IP:3000</code> <span data-i18n="modals.wizard.step_browser_suffix">in their browser</span></li>
               <li data-i18n="modals.wizard.step_cert">Click "Advanced" → "Proceed" on the certificate warning</li>
               <li data-i18n="modals.wizard.step_register">Register a username and password</li>
-              <li data-i18n="modals.wizard.step_code">Enter the channel invite code you share with them</li>
+              <li data-i18n="modals.wizard.step_invite">Open the invite link you share with them</li>
             </ol>
           </div>
           <div class="wizard-info-box">
@@ -1130,44 +1108,6 @@
         <div style="flex:1"></div>
         <button id="wizard-skip-btn" class="wizard-btn-text" data-i18n="modals.wizard.skip_btn">Skip Setup</button>
         <button id="wizard-next-btn" class="wizard-btn-primary" data-i18n="modals.wizard.next_btn">Next →</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Channel Code Settings Modal (Admin) -->
-  <div class="modal-overlay" id="code-settings-modal" style="display:none">
-    <div class="modal">
-      <h3 data-i18n="modals.code_settings.title">Channel Code Settings</h3>
-      <p class="modal-desc" id="code-settings-channel-name"></p>
-      <div class="form-group">
-        <label data-i18n="modals.code_settings.visibility_label">Code Visibility</label>
-        <select id="code-visibility-select" class="form-select">
-          <option value="public" data-i18n="modals.code_settings.visibility_public">Public: everyone can see the code</option>
-          <option value="private" data-i18n="modals.code_settings.visibility_private">Private: only admins see the code</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label data-i18n="modals.code_settings.mode_label">Code Mode</label>
-        <select id="code-mode-select" class="form-select">
-          <option value="static" data-i18n="modals.code_settings.mode_static">Static: code never changes</option>
-          <option value="dynamic" data-i18n="modals.code_settings.mode_dynamic">Dynamic: code rotates automatically</option>
-        </select>
-      </div>
-      <div class="form-group" id="rotation-type-group" style="display:none">
-        <label data-i18n="modals.code_settings.rotation_label">Rotation Trigger</label>
-        <select id="code-rotation-type-select" class="form-select">
-          <option value="time" data-i18n="modals.code_settings.rotation_time">Time-based: rotate every X minutes</option>
-          <option value="joins" data-i18n="modals.code_settings.rotation_joins">Join-based: rotate after X new joins</option>
-        </select>
-      </div>
-      <div class="form-group" id="rotation-interval-group" style="display:none">
-        <label id="rotation-interval-label" data-i18n="modals.code_settings.interval_label">Rotation Interval (minutes)</label>
-        <input type="number" id="code-rotation-interval" min="1" max="10000" value="60">
-      </div>
-      <div class="modal-actions">
-        <button class="btn-sm" id="code-settings-cancel-btn" data-i18n="modals.common.cancel">Cancel</button>
-        <button class="btn-sm btn-accent" id="code-rotate-now-btn">🔄 <span data-i18n="modals.code_settings.rotate_now_btn">Rotate Now</span></button>
-        <button class="btn-sm btn-accent" id="code-settings-save-btn" data-i18n="modals.common.save">Save</button>
       </div>
     </div>
   </div>
@@ -1602,7 +1542,7 @@
           <div class="settings-nav-item settings-nav-admin" data-target="section-security" style="display:none">🔒 <span data-i18n="settings.nav.security">Security</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-automod" style="display:none">🛡️ <span data-i18n="settings.nav.automod">Moderation</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-whitelist" style="display:none">🚪 <span data-i18n="settings.nav.whitelist">Sign-ups</span></div>
-          <div class="settings-nav-item settings-nav-admin" data-target="section-invite" style="display:none">🌐 <span data-i18n="settings.nav.invite">Invite Code</span></div>
+          <div class="settings-nav-item settings-nav-admin" data-target="section-invite" style="display:none">🌐 <span data-i18n="settings.nav.invite">Invite Links</span></div>
           <div class="settings-nav-item settings-nav-admin" data-target="section-guests" style="display:none">👤 <span data-i18n="settings.nav.guests">Guest Access</span></div>
 
           <div class="settings-nav-group-label settings-nav-admin" style="display:none" data-i18n="settings.nav.group_content">Content</div>
@@ -3436,11 +3376,11 @@
             <label class="select-row">
               <span data-i18n="settings.admin.channel_creator_role_label">Role given to a channel's creator</span>
               <select id="channel-creator-role-select">
-                <option value="default" data-i18n="settings.admin.channel_creator_role_default">Default (highest channel role)</option>
+                <option value="default" data-i18n="settings.admin.channel_creator_role_default">Default (the usual permissions)</option>
                 <option value="none" data-i18n="settings.admin.channel_creator_role_none">None</option>
               </select>
             </label>
-            <small class="settings-hint" data-i18n="settings.admin.channel_creator_role_hint">When a non-admin who can create channels makes one, they are given this role inside that channel so they can manage it. Admins are never affected.</small>
+            <small class="settings-hint" data-i18n="settings.admin.channel_creator_role_hint">When someone who isn't an admin makes a channel, this is what they can do in it: the usual permissions for managing it, or what the chosen role can do. They don't get the role itself.</small>
           </div>
           <div id="roles-list-preview" style="margin-top:8px;">
           </div>
@@ -3755,35 +3695,12 @@
 
         <!-- invites -->
         <div class="admin-settings" id="section-invite" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
-          <h5 class="settings-section-subtitle invite-server-config">🌐 <span data-i18n="settings.admin.invite_title">Server Invite Code</span></h5>
-          <small class="settings-hint invite-server-config" data-i18n="settings.admin.invite_hint">A single code that adds people to every channel &amp; sub-channel on the server</small>
-          <div class="invite-server-config" style="margin-top:8px;">
-            <div id="server-code-display" style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-              <code id="server-code-value" style="font-family:monospace;font-size:1rem;letter-spacing:0.05em;opacity:0.7">-</code>
-              <button class="btn-sm" id="copy-server-code-btn" data-i18n-title="settings.admin.copy_code_title" title="Copy code">📋</button>
-            </div>
-            <div style="display:flex;gap:4px;">
-              <button class="btn-sm btn-accent" id="generate-server-code-btn" data-i18n="settings.admin.invite_generate_btn">Generate</button>
-              <button class="btn-sm" id="clear-server-code-btn" data-i18n="settings.admin.invite_clear_btn">Clear</button>
-            </div>
-          </div>
-          <div class="invite-server-config" style="margin-top:12px;">
-            <label class="select-row">
-              <span data-i18n="settings.admin.vanity_title">Vanity Invite Link</span>
-              <input type="text" id="vanity-code-input" maxlength="32" class="settings-text-input" style="max-width:160px" placeholder="my-server">
-            </label>
-            <small class="settings-hint" data-i18n-html="settings.admin.vanity_hint">Custom invite slug (3-32 chars, letters, numbers, hyphens, underscores). People can join via <code>/invite/your-slug</code></small>
-            <div style="display:flex;gap:4px;margin-top:4px">
-              <button class="btn-sm btn-accent" id="vanity-code-save-btn" data-i18n="modals.common.save">Save</button>
-              <button class="btn-sm" id="vanity-code-clear-btn" data-i18n="settings.admin.invite_clear_btn">Clear</button>
-            </div>
-          </div>
           <!-- (#5345) Default channels for invite-code joiners.
                Private channels are always excluded; this lets the admin
                narrow it further to a curated set of public channels. -->
           <div class="invite-server-config" style="margin-top:14px; padding-top:10px; border-top:1px dashed var(--border);">
-            <h6 style="margin:0 0 4px;font-size:0.85rem;font-weight:600" data-i18n="settings.admin.default_join_title">📋 Default channels for invite joiners</h6>
-            <small class="settings-hint" data-i18n-html="settings.admin.default_join_hint">Pick which public channels people land in when they use the invite code or vanity link. Private channels are <strong>never</strong> auto-joined regardless of selection. Leave everything checked to grant all public channels.</small>
+            <h6 style="margin:0 0 4px;font-size:0.85rem;font-weight:600" data-i18n="settings.admin.default_join_title">📋 Default channels for new members</h6>
+            <small class="settings-hint" data-i18n-html="settings.admin.default_join_hint">Pick which public channels new members land in. Private channels are <strong>never</strong> auto-joined regardless of selection. Leave everything checked to grant all public channels.</small>
             <div id="default-join-channels-list" style="margin-top:8px;max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px">
               <p class="muted-text" style="margin:4px 0;font-size:0.85rem" data-i18n="settings.admin.loading_channels">Loading channels...</p>
             </div>
@@ -4369,6 +4286,19 @@
     </div>
   </div>
 
+  <!-- Channel permissions (app-channel-permissions.js) -->
+  <div class="modal-overlay" id="channel-permissions-overlay" style="display:none">
+    <div class="modal rm-modal" role="dialog" aria-labelledby="cp-title">
+      <div class="rm-top">
+        <h3 id="cp-title"></h3>
+        <button type="button" class="settings-close-btn" data-do="close" data-i18n-title="modals.common.close" data-i18n-aria-label="modals.common.close" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div class="cp-sync" id="cp-sync" hidden></div>
+      <div class="rm-body"><div class="rm-side" id="cp-side"></div><div class="rm-main" id="cp-main"></div></div>
+      <div class="rm-save" id="cp-save" hidden></div>
+    </div>
+  </div>
+
   <!-- Bot accounts -->
   <div class="modal-overlay" id="bot-account-modal" style="display:none">
     <div class="modal modal-wide">
@@ -4914,10 +4844,6 @@
         <span class="cfn-label">🔒 <span data-i18n="channel_functions.private">Private</span></span>
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
-      <div class="cfn-row" data-fn="role-gate" data-i18n-title="channel_functions.role_gate_hint" title="Only people holding the chosen roles can open this channel: any one of them, or all of them">
-        <span class="cfn-label">🎟️ <span data-i18n="channel_functions.role_gate">Required roles</span></span>
-        <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
-      </div>
       <div class="cfn-row" data-fn="save-template" data-i18n-title="channel_functions.save_template_hint" title="Keep this channel's setup as a template in the Create Channel picker">
         <span class="cfn-label">💾 <span data-i18n="channel_functions.save_template">Save as template</span></span>
         <span class="cfn-badge cfn-off">→</span>
@@ -4956,10 +4882,6 @@
         <span class="cfn-label">📢 <span data-i18n="channel_functions.announcement">Announcement</span></span>
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
-      <div class="cfn-row" data-fn="default-role" data-i18n-title="channel_functions.default_role_hint" title="Auto-grant this role (scoped to this channel) to every current and future member">
-        <span class="cfn-label">👑 <span data-i18n="channel_functions.default_role">Default Role</span></span>
-        <span class="cfn-badge cfn-off" data-i18n="channel_functions.none">None</span>
-      </div>
       <div class="cfn-divider cfn-afk-divider" style="display:none"></div>
       <div class="cfn-row cfn-afk-row" data-fn="afk-sub" style="display:none" data-i18n-title="channel_functions.afk_sub_hint" title="What happens to people idle in voice: moved to a sub-channel, or disconnected">
         <span class="cfn-label">💤 <span data-i18n="channel_functions.afk_sub">AFK Sub</span></span>
@@ -4970,7 +4892,7 @@
         <span class="cfn-badge cfn-off" data-i18n="channel_functions.off">OFF</span>
       </div>
     </div>
-    <button class="channel-ctx-item admin-only" data-action="channel-roles">👑 <span data-i18n="context_menu.channel.roles">Roles</span></button>
+    <button class="channel-ctx-item admin-only" data-action="channel-permissions">🔐 <span data-i18n="context_menu.channel.permissions">Permissions</span></button>
     <button class="channel-ctx-item admin-only" data-action="webhooks">🤖 <span data-i18n="context_menu.channel.webhooks">Webhooks</span></button>
     <button class="channel-ctx-item admin-only" data-action="merge-channel" style="display:none">🔀 <span data-i18n="context_menu.channel.merge">Merge into…</span></button>
     </div>
@@ -5345,45 +5267,6 @@
     </div>
   </div>
 
-  <!-- Channel Roles Modal -->
-  <div class="modal-overlay" id="channel-roles-modal" style="display:none">
-    <div class="modal modal-wide">
-      <h3>👑 <span data-i18n="modals.channel_roles.title">Channel Roles</span></h3>
-      <p class="modal-desc" id="channel-roles-channel-name"></p>
-
-      <div class="channel-roles-layout">
-        <!-- Left: Members + Assignment -->
-        <div class="channel-roles-left">
-          <h4 class="channel-roles-section-title" data-i18n="modals.channel_roles.members_title">Members</h4>
-          <div class="channel-roles-member-list" id="channel-roles-member-list"></div>
-
-          <div class="channel-roles-actions" id="channel-roles-actions" style="display:none">
-            <h4 class="channel-roles-selected-name" id="channel-roles-selected-name"></h4>
-            <div class="channel-roles-current" id="channel-roles-current-roles"></div>
-            <div class="channel-roles-assign-area">
-              <div class="channel-roles-assign-row">
-                <select id="channel-roles-role-select" class="organize-select">
-                  <option value="" data-i18n="modals.channel_roles.select_role">-- Select Role --</option>
-                </select>
-                <select id="channel-roles-scope-select" class="organize-select" style="max-width:140px">
-                  <option value="server" data-i18n="modals.channel_roles.server_wide">🌐 Server-wide</option>
-                  <option value="channel" data-i18n="modals.channel_roles.this_channel">📌 This Channel</option>
-                </select>
-                <button class="btn-sm btn-accent" id="channel-roles-assign-btn" data-i18n="modals.channel_roles.assign_btn">Assign</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-      <div class="modal-actions">
-        <button class="btn-sm" id="channel-roles-edit-btn">⚙️ <span data-i18n="roles_window.edit_roles_themselves">Edit the roles themselves</span></button>
-        <button class="btn-sm btn-accent" id="channel-roles-done-btn" data-i18n="modals.common.done">Done</button>
-      </div>
-    </div>
-  </div>
-
   <div class="modal-overlay" id="webhook-modal" style="display:none">
     <div class="modal" style="width:520px">
       <h3>🤖 <span data-i18n="modals.webhook.title">Webhooks</span></h3>
@@ -5736,7 +5619,7 @@
   <script src="/js/notify-preview.js?v=4.31.0"></script>
   <script src="/js/message-links.js?v=4.31.0"></script>
   <script src="/js/bot-parts.js?v=4.33.7920"></script>
-  <script type="module" src="/js/app.js?v=4.33.8000"></script>
+  <script type="module" src="/js/app.js?v=4.33.8004"></script>
   <script src="/js/plugin-loader.js?v=4.31.3"></script>
   <script src="/js/modules/stream-debug.js?v=4.21.0"></script>
   <script src="/js/password-eye.js?v=4.21.0"></script>

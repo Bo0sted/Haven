@@ -13,7 +13,7 @@ const createPermissions = require('./asyncPermissions');
 const { pickTopicTags, topicTitle, topicAuthorRefusal } = require('../forumTopics');
 const { nsfwAllowed } = require('../messageNsfw');
 const { getActiveMute, muteNotice } = require('../db/messagePosting');
-const { messageChannel, messageChannelMember } = require('../db/messageManagement');
+const { messageChannel } = require('../db/messageManagement');
 const { roomForSettings } = require('../db/channelSettings');
 const {
   voteTotals, saveVote, clearVote, setForumVotesMode, voteTarget, messagePlace, isBlogPart,
@@ -22,15 +22,6 @@ const {
 } = require('../db/forums');
 
 const reply = callback => (typeof callback === 'function' ? callback : () => {});
-
-// Membership and the role gate, as channelAccess.js reachable(). Admins reach
-// any channel but a DM they are not in.
-async function canReach(db, permissions, user, channel) {
-  const member = !!await messageChannelMember(db, channel.id, user.id);
-  if (channel.is_dm) return member;
-  if (user.isAdmin) return true;
-  return member && await permissions.roleGateAllows(user.id, channel);
-}
 
 // forumVotes.js voteRefusal(): the forum's own setting.
 function modeRefusal(row, value) {
@@ -45,10 +36,8 @@ function modeRefusal(row, value) {
 async function voteRefusal(db, permissions, user, row, value) {
   let allowed = false;
   try {
-    const member = await messageChannelMember(db, row.channel_id, user.id);
     const banned = await db.prepare('SELECT 1 FROM bans WHERE user_id = ?').get(user.id);
-    allowed = !!member && !banned &&
-      (user.isAdmin || await permissions.roleGateAllows(user.id, { id: row.channel_id, role_gate: row.role_gate }));
+    allowed = !banned && !await permissions.memberRefusal(user, row.channel_id);
   } catch (err) {
     console.warn('[postgres-preview] forum vote access check failed, refusing the vote:', err.code || err.message);
     allowed = false;
@@ -280,7 +269,7 @@ function createPostgresForum({ io, db, permissions, broadcastChannelLists, logAu
           // Changed only from inside the channel, through its gate, as the
           // other channel settings are.
           const perms = createPermissions(tx);
-          if (!user.isAdmin && (!await canReach(tx, perms, user, channel) ||
+          if (!user.isAdmin && (await perms.openRefusal(user, channel.id) ||
               !await perms.userHasPermission(user.id, 'manage_channel_settings', channel.id))) {
             return 'You don\'t have permission to change this channel\'s settings';
           }
@@ -323,10 +312,10 @@ function createPostgresForum({ io, db, permissions, broadcastChannelLists, logAu
 
     // forumUnread.js: a member whose role no longer opens a gated forum is
     // out of it too. Any error denies.
-    async function forumMember(channel, tx = db, perms = permissions) {
+    async function forumMember(channel, perms = permissions) {
       if (user.isAdmin) return true;
       try {
-        return !!await messageChannelMember(tx, channel.id, user.id) && await perms.roleGateAllows(user.id, channel);
+        return !await perms.memberRefusal(user, channel.id);
       } catch (err) {
         console.warn('[postgres-preview] forum access check failed:', err.code || err.message);
         return false;
@@ -365,7 +354,7 @@ function createPostgresForum({ io, db, permissions, broadcastChannelLists, logAu
         const channel = await messageChannel(tx, null, { messageId });
         if (!channel || !channel.is_forum || channel.is_dm) throw new Error('Not a forum topic');
         const perms = createPermissions(tx);
-        if (!user.isAdmin && !await forumMember(channel, tx, perms)) throw new Error('Not a forum topic');
+        if (!user.isAdmin && !await forumMember(channel, perms)) throw new Error('Not a forum topic');
         const topic = await topicForMeta(tx, channel.id, messageId);
         if (!topic || topic.thread_id) throw new Error('Not a forum topic');
         const mine = topic.user_id === user.id;
@@ -417,7 +406,7 @@ function createPostgresForum({ io, db, permissions, broadcastChannelLists, logAu
         // The membership check and the write share a transaction, as votes do.
         channel = await db.withTransaction(async tx => {
           const found = await topicChannel(tx, topicId);
-          if (!found || !found.is_forum || !await forumMember(found, tx, createPermissions(tx))) return null;
+          if (!found || !found.is_forum || !await forumMember(found, createPermissions(tx))) return null;
           if (muted) await muteTopic(tx, user.id, topicId);
           else await unmuteTopic(tx, user.id, topicId);
           return found;

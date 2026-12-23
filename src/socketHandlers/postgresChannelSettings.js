@@ -2,11 +2,11 @@
 
 const { CHANNEL_NAME_RE } = require('./helpers');
 const createPermissions = require('./asyncPermissions');
-const { serializableSteps } = require('../db/transactionSteps');
+const { serializableSteps, runAsync } = require('../db/transactionSteps');
+const { setReadOnly } = require('../accessLists');
 const { channelMembers } = require('./postgresPresence');
 const { postingSettings, checkText } = require('./postgresPosting');
 const { COLUMN } = require('../channelTypes');
-const { messageChannelMember } = require('../db/messageManagement');
 const {
   roomCode, roomForSettings, updateRoomSettings, renameRoom, normalizeCategory, roomTopic, subchannelSortMode,
   roomsForReorder, roomPositionUpdate,
@@ -15,19 +15,16 @@ const readAuditLog = require('../db/auditLog');
 
 const postingFunctions = { text: 'Text chat', read_only: 'Read-only mode', reactions: 'Reactions' };
 
-async function canReach(tx, user, room, permissions) {
-  return user.isAdmin || (!!await messageChannelMember(tx, room.id, user.id) &&
-    await permissions.roleGateAllows(user.id, room));
-}
+const canReach = async (user, room, permissions) => !await permissions.openRefusal(user, room.id);
 
 async function canOrganize(user, parentId, permissions) {
   return user.isAdmin || (!!parentId && await permissions.userHasPermission(user.id, 'manage_sub_channels', parentId)) ||
     await permissions.userHasPermission(user.id, 'create_channel', parentId || null);
 }
 
-async function requireRoomSettings(tx, user, room, permissions, action) {
+async function requireRoomSettings(user, room, permissions, action) {
   if (!user.isAdmin && (!await permissions.userHasPermission(user.id, 'manage_channel_settings', room.id) ||
-      !await canReach(tx, user, room, permissions))) {
+      !await canReach(user, room, permissions))) {
     throw new Error("You don't have permission to " + action);
   }
 }
@@ -94,7 +91,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
         throw new Error('Slow mode interval must be 0-3600 seconds');
       }
       return changeRoom(data, async (tx, room, perms) => {
-        await requireRoomSettings(tx, user, room, perms, 'set slow mode');
+        await requireRoomSettings(user, room, perms, 'set slow mode');
         await updateRoomSettings(tx, room.id, { slow_mode_interval: interval });
         return {
           audit: settingAudit('slow_mode_seconds', interval),
@@ -109,13 +106,15 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
       const permission = typeof data.permission === 'string' ? data.permission.trim() : '';
       if (!Object.hasOwn(postingFunctions, permission)) throw new Error('This channel function is not available on this server yet');
       return changeRoom(data, async (tx, room, perms) => {
-        await requireRoomSettings(tx, user, room, perms, 'toggle channel permissions');
+        await requireRoomSettings(user, room, perms, 'toggle channel permissions');
         const column = COLUMN[permission];
         const enabled = !room[column];
-        const values = { [column]: enabled ? 1 : 0 };
+        const values = {};
+        if (permission === 'read_only') await runAsync(setReadOnly(tx, room.id, enabled));
+        else values[column] = enabled ? 1 : 0;
         // A manual function change takes the room out of its channel type.
         if (room.type_id) values.type_id = null;
-        await updateRoomSettings(tx, room.id, values);
+        if (Object.keys(values).length) await updateRoomSettings(tx, room.id, values);
         return {
           audit: settingAudit(permission, enabled), event: 'channel-permission-updated', payload: { permission, enabled },
           toast: `${postingFunctions[permission]} ${enabled ? 'enabled' : 'disabled'} for this channel`,
@@ -129,7 +128,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
       if (!name || name.length > 50) throw new Error('Channel name must be 1-50 characters');
       if (!CHANNEL_NAME_RE.test(name)) throw new Error('Channel name contains invalid characters');
       return changeRoom(data, async (tx, room, perms) => {
-        if (!await canReach(tx, user, room, perms)) throw new Error('Channel not found');
+        if (!await canReach(user, room, perms)) throw new Error('Channel not found');
         const permission = room.parent_channel_id ? 'rename_sub_channel' : 'rename_channel';
         if (!user.isAdmin && !await perms.userHasPermission(user.id, permission, room.parent_channel_id || room.id)) {
           throw new Error("You don't have permission to rename channels");
@@ -143,7 +142,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
     });
 
     on('set-channel-topic', data => changeRoom(data, async (tx, room, perms) => {
-      if (!await canReach(tx, user, room, perms)) return;
+      if (!await canReach(user, room, perms)) return;
       if (!user.isAdmin && !await perms.userHasPermission(user.id, 'set_channel_topic', room.id)) {
         throw new Error("You don't have permission to set channel topics");
       }
@@ -159,7 +158,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
     }));
 
     on('set-channel-category', data => changeRoom(data, async (tx, room, perms) => {
-      if (!await canReach(tx, user, room, perms) || !await canOrganize(user, room.parent_channel_id, perms)) {
+      if (!await canReach(user, room, perms) || !await canOrganize(user, room.parent_channel_id, perms)) {
         throw new Error("You don't have permission to set categories");
       }
       // The serializable lookup also sees categories assigned by sub-channel creation.
@@ -169,7 +168,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
     }));
 
     on('set-sort-alphabetical', data => changeRoom(data, async (tx, room, perms) => {
-      await requireRoomSettings(tx, user, room, perms, 'change sort settings');
+      await requireRoomSettings(user, room, perms, 'change sort settings');
       await updateRoomSettings(tx, room.id, { sort_alphabetical: subchannelSortMode(data) });
       return {};
     }));
@@ -191,7 +190,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
         const perms = createPermissions(tx);
         if (!await canOrganize(user, parentId, perms)) throw new Error("You don't have permission to reorder channels");
         for (const room of rooms) {
-          if (!await canReach(tx, user, room, perms)) throw new Error("You don't have permission to reorder channels");
+          if (!await canReach(user, room, perms)) throw new Error("You don't have permission to reorder channels");
         }
         const update = roomPositionUpdate(tx);
         for (const room of rooms) await update.run(positions.get(room.code), room.code);
@@ -204,7 +203,7 @@ function createPostgresChannelSettings({ io, db, permissions, broadcastChannelLi
       const type = data.type;
       if (!['default', 'announcement'].includes(type)) throw new Error('Invalid notification type');
       return changeRoom(data, async (tx, room, perms) => {
-        await requireRoomSettings(tx, user, room, perms, 'change channel notification type');
+        await requireRoomSettings(user, room, perms, 'change channel notification type');
         await updateRoomSettings(tx, room.id, { notification_type: type });
         return {
           audit: settingAudit('notification_type', type),

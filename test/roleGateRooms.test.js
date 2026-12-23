@@ -94,7 +94,7 @@ test('entering a gated channel\'s code does not stream its messages', async () =
   assert.ok(gated && !gated.error, 'gate set: ' + JSON.stringify(gated));
   await wait(300);
 
-  B.emit('join-channel', { code: staff.code });
+  B.emit('enter-channel', { code: staff.code });
   await wait(500);
   const leaked = next(B, 'new-message', (d) => d && d.channelCode === staff.code, 1500);
   A.emit('enter-channel', { code: staff.code });

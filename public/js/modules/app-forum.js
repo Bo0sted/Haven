@@ -56,10 +56,10 @@ _forumPrefs(code) {
 },
 
 _forumParseView(v) { return v === 'gallery' || v === 'feed' ? v : 'list'; },
-_forumCanSelect() { return !!this._hasPerm?.('move_messages'); },
+_forumCanSelect() { return !!this._hasPermHere?.('move_messages'); },
 // Whoever can change the channel's settings can set and lock its layout.
 _forumCanManage() {
-  return !!(this.user?.isAdmin || (this._hasPerm && this._hasPerm('manage_channel_settings')));
+  return !!(this.user?.isAdmin || this._hasPermHere?.('manage_channel_settings'));
 },
 // Tile shapes for the galleries: square, or a landscape/portrait pair at
 // 4:3, 3:2 and 16:9 (#5645). Shared with Files & Media. Square (fit) is a
@@ -369,7 +369,7 @@ _createForumTopicEl(msg) {
   const thumb = this._forumThumbOf(msg);
   const count = msg.thread && msg.thread.count ? msg.thread.count : 0;
   const when = this._forumPrefs().sort === 'created' ? new Date(msg.created_at) : new Date(this._forumActivityOf(msg));
-  const canEdit = this.user && (msg.user_id === this.user.id || this.user.isAdmin || (this._hasPerm && this._hasPerm('delete_message')));
+  const canEdit = this.user && (msg.user_id === this.user.id || this.user.isAdmin || this._hasPermHere?.('delete_message'));
   // An NSFW topic blurs its picture and preview behind a label until clicked,
   // like a spoiler; the title stays readable (#5633).
   const cover = blurred ? ` data-nsfw-label="${this._escapeHtml(t('forum.nsfw_reveal'))}"` : '';
@@ -421,7 +421,7 @@ _createForumTopicEl(msg) {
 // The label says what a click does; the Closed tag beside the title says
 // what the topic is now.
 _forumCanEditTopic(msg) {
-  return !!(this.user && msg && (msg.user_id === this.user.id || this.user.isAdmin || (this._hasPerm && this._hasPerm('delete_message'))));
+  return !!(this.user && msg && (msg.user_id === this.user.id || this.user.isAdmin || this._hasPermHere?.('delete_message')));
 },
 
 _forumCloseButtonHtml(msg) {
@@ -441,9 +441,9 @@ _showForumTopicContextMenu(e, msg) {
   this._hideMessageContextMenu?.();
   const msgId = msg.id;
   const isOwn = !!(this.user && msg.user_id === this.user.id);
-  const canEdit = !!(this.user && (isOwn || this.user.isAdmin || (this._hasPerm && this._hasPerm('delete_message'))));
-  const canPin = !!(this.user?.isAdmin || this._hasPerm('pin_message'));
-  const canArchive = !!(this.user?.isAdmin || this._hasPerm('archive_messages'));
+  const canEdit = !!(this.user && (isOwn || this.user.isAdmin || this._hasPermHere?.('delete_message')));
+  const canPin = !!(this.user?.isAdmin || this._hasPermHere('pin_message'));
+  const canArchive = !!(this.user?.isAdmin || this._hasPermHere('archive_messages'));
   const canShareLink = !!this._canShareChannelLink?.(this.currentChannel);
   const canDelete = !!(isOwn || this._canDeleteOthers?.());
   const item = (action, icon, label, cls = '') => `<button class="channel-ctx-item${cls}" data-action="${action}">${icon} <span>${label}</span></button>`;
@@ -453,7 +453,7 @@ _showForumTopicContextMenu(e, msg) {
   if (canPin) items.push(msg.pinned ? item('unpin', '📌', t('msg_toolbar.unpin')) : item('pin', '📌', t('msg_toolbar.pin')));
   if (canEdit) items.push(msg.closed ? item('reopen', '🔓', t('forum.reopen_topic')) : item('close', '🔒', t('forum.close_topic')));
   if (canEdit) items.push(msg.nsfw ? item('unnsfw', '🔞', t('forum.unmark_nsfw')) : item('nsfw', '🔞', t('forum.mark_nsfw_menu')));
-  if (this._forumMoveTargets().length && (this.user?.isAdmin || this._hasPerm('move_messages'))) items.push(item('move', '📦', t('forum.move_topic')));
+  if (this._forumMoveTargets().length && (this.user?.isAdmin || this._hasPermHere('move_messages'))) items.push(item('move', '📦', t('forum.move_topic')));
   if (this._forumCanSelect()) items.push(item('select', '☑️', t('forum.select')));
   const more = [];
   if (canShareLink) more.push(item('copy-link', '🔗', t('msg_toolbar.copy_link')));

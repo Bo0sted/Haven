@@ -377,7 +377,7 @@ _bindMessageActions() {
 
     const msgId = parseInt(msgEl.dataset.msgId);
     if (!msgId) return;
-    if (['reply', 'quote', 'thread'].includes(action) && this._channelBlocksPosting?.()) return this._showToast?.(t('thread_runtime.read_only_no_replies'), 'info');
+    if (action === 'thread' ? this._threadBlocksPosting(msgId) : ['reply', 'quote'].includes(action) && this._channelBlocksPosting?.()) return this._showToast?.(t('thread_runtime.read_only_no_replies'), 'info');
 
     if (action === 'react') {
       this._showReactionPicker(msgEl, msgId);

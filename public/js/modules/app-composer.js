@@ -213,7 +213,7 @@ _updateReadOnlyNote(channel) {
   const note = document.getElementById('read-only-note');
   if (!note) return;
   const canPostOverReadOnly = !!(channel && channel.read_only === 1 && !channel.is_dm &&
-    (this.user?.isAdmin || channel.canOverrideReadOnly));
+    !this._channelBlocksPosting(channel.code));
   const textOff = channel && channel.text_enabled === 0 && channel.media_enabled === 0;
   note.style.display = canPostOverReadOnly && !textOff ? '' : 'none';
 },

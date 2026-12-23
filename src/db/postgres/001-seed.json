@@ -227,6 +227,38 @@
       "created_by": null
     }
   ],
+  "everyone_permissions": [
+    {
+      "permission": "invite_users"
+    },
+    {
+      "permission": "edit_own_messages"
+    },
+    {
+      "permission": "delete_own_messages"
+    },
+    {
+      "permission": "send_self_destruct"
+    },
+    {
+      "permission": "upload_files"
+    },
+    {
+      "permission": "use_voice"
+    },
+    {
+      "permission": "use_tts"
+    },
+    {
+      "permission": "view_history"
+    },
+    {
+      "permission": "view_channel_members"
+    },
+    {
+      "permission": "send_messages"
+    }
+  ],
   "role_permissions": [
     {
       "role_id": 1,
@@ -340,6 +372,11 @@
     },
     {
       "role_id": 1,
+      "permission": "manage_access",
+      "allowed": 1
+    },
+    {
+      "role_id": 1,
       "permission": "create_channel",
       "allowed": 1
     },
@@ -424,126 +461,6 @@
       "allowed": 1
     },
     {
-      "role_id": 2,
-      "permission": "kick_user",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "mute_user",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "delete_message",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "pin_message",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "manage_sub_channels",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "rename_sub_channel",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "delete_lower_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "move_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "upload_files",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "use_voice",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "view_history",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "view_channel_members",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "manage_music_queue",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "delete_own_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "edit_own_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 2,
-      "permission": "send_self_destruct",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "edit_own_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "delete_own_messages",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "send_self_destruct",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "upload_files",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "use_voice",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "use_tts",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "view_history",
-      "allowed": 1
-    },
-    {
-      "role_id": 3,
-      "permission": "view_channel_members",
-      "allowed": 1
-    },
-    {
       "role_id": 4,
       "permission": "edit_own_messages",
       "allowed": 1
@@ -621,6 +538,11 @@
     {
       "role_id": 4,
       "permission": "manage_channel_settings",
+      "allowed": 1
+    },
+    {
+      "role_id": 4,
+      "permission": "manage_access",
       "allowed": 1
     },
     {
@@ -779,11 +701,6 @@
       "allowed": 1
     },
     {
-      "role_id": 2,
-      "permission": "skip_slow_mode",
-      "allowed": 1
-    },
-    {
       "role_id": 4,
       "permission": "skip_slow_mode",
       "allowed": 1
@@ -798,25 +715,9 @@
     {
       "id": 1,
       "name": "Mod",
-      "level": 3,
+      "level": 2,
       "scope": "server",
       "color": "#3498db",
-      "auto_assign": 0,
-      "link_channel_access": 0,
-      "icon": null,
-      "max_upload_mb": null,
-      "transparent": 0,
-      "mentionable": 1,
-      "show_on_profile": 1,
-      "color2": null,
-      "color_shimmer": 0
-    },
-    {
-      "id": 2,
-      "name": "Channel Mod",
-      "level": 2,
-      "scope": "channel",
-      "color": "#2ecc71",
       "auto_assign": 0,
       "link_channel_access": 0,
       "icon": null,
@@ -846,7 +747,7 @@
     {
       "id": 4,
       "name": "Admin",
-      "level": 4,
+      "level": 3,
       "scope": "server",
       "color": "#e74c3c",
       "auto_assign": 0,
@@ -1191,6 +1092,14 @@
     },
     {
       "key": "role_order",
+      "value": "{}"
+    },
+    {
+      "key": "everyone_from_role",
+      "value": "{}"
+    },
+    {
+      "key": "channel_access_converted",
       "value": "{}"
     }
   ]

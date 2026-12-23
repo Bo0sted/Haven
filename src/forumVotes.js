@@ -84,9 +84,8 @@ function voteRefusal(ctx, user, row, value) {
   let allowed = false;
   try {
     // Only people who can see the forum may vote in it.
-    const member = db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(row.channel_id, user.id);
     const banned = db.prepare('SELECT 1 FROM bans WHERE user_id = ?').get(user.id);
-    allowed = !!member && !banned && (user.isAdmin || ctx.roleGateAllows(user.id, { id: row.channel_id, role_gate: row.role_gate }));
+    allowed = !banned && !ctx.memberRefusal(user, row.channel_id);
   } catch (err) {
     console.warn('[forum-votes] access check failed, refusing the vote:', err.message);
     allowed = false;

@@ -11,6 +11,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createHarness, wait } = require('./socketServerHarness');
+const joinChannel = require('./joinChannel');
 
 const h = createHarness(3665, 'audit-events');
 
@@ -80,7 +81,7 @@ test('the lookup, the Events channel and logged files', async () => {
   assert.strictEqual((await fetch(`${base}&mt=${encodeURIComponent(token.token)}`)).status, 403);
 
   // A moderator deleting someone's message posts a link to it in the logs.
-  D.emit('join-channel', { code: general.code });
+  joinChannel(A, D, general.code);
   await wait(300);
   D.emit('enter-channel', { code: general.code });
   await wait(150);

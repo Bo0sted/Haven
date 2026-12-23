@@ -5,11 +5,13 @@
 // setupSocketHandlers and shared by the role handlers (roles.js) and server
 // template imports.
 
+const { sync } = require('../channelMembership');
+
 module.exports = function createRoleRefresh(ctx) {
   const {
-    io, db, state, userHasPermission, isOwner, isAdministrator, getUserEffectiveLevel,
+    io, db, state, isOwner, isAdministrator, getUserEffectiveLevel,
     getUserPermissions, getUserGlobalPermissions, getUserRoles,
-    roleGateAllows, syncRoleGateMemberships, emitOnlineUsers, getEnrichedChannels, onRolesChanged, cutOff
+    emitOnlineUsers, getEnrichedChannels, onRolesChanged, cutOff
   } = ctx;
 
   function pushChannelList(userId) {
@@ -20,53 +22,27 @@ module.exports = function createRoleRefresh(ctx) {
     }
   }
 
-  // ── Helper: undo view_all_channels auto-joins ───────────
-  // Granting the permission writes a real membership row for every channel, so
-  // losing it has to take those rows back. Without this, demoting a mod leaves
-  // them sitting in every private channel on the server, which is the opposite
-  // of what demoting someone means. No-ops when they still hold the permission
-  // through some other role, and never touches memberships they got another
-  // way. (#5512)
-  function syncSeeAllMemberships(userId) {
-    const row = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if (row && row.is_admin) return;
-    if (userHasPermission(userId, 'view_all_channels')) return;
-
-    const losing = db.prepare(`
-      SELECT c.code FROM channel_members cm
-      JOIN channels c ON c.id = cm.channel_id
-      WHERE cm.user_id = ? AND cm.auto_all_channels = 1
-    `).all(userId);
-    if (!losing.length) return;
-
-    db.prepare('DELETE FROM channel_members WHERE user_id = ? AND auto_all_channels = 1').run(userId);
-
-    // Leaving the rooms and calls matters as much as the rows do: a socket
-    // still in channel:<code> keeps receiving live messages from a channel
-    // the user can no longer open.
-    cutOff?.(userId, losing.map(ch => ch.code), 'You no longer have access to this channel');
-    pushChannelList(userId);
+  // The live side of a change in who is in which channel, as given by
+  // src/channelMembership.js: out of the rooms and calls of what they lost,
+  // and a fresh list, which joins the rooms of what they gained.
+  function follow(changes, reason) {
+    for (const [userId, theirs] of Map.groupBy(changes, c => c.userId)) {
+      cutOff?.(userId, theirs.filter(c => !c.joined).map(c => c.code), reason);
+      pushChannelList(userId);
+    }
   }
 
-  // Role-gated channels: a role change can open or close them for this user.
-  // Holding the required roles is membership (#5649), so the rows follow the
-  // roles; then leave the rooms they lost and push a fresh list either way.
-  function syncRoleGateRooms(userId) {
-    const gated = db.prepare('SELECT id, code, role_gate FROM channels WHERE role_gate IS NOT NULL').all();
-    if (!gated.length || isAdministrator(userId)) return;
-    try { syncRoleGateMemberships({ userId }); } catch (err) { console.error('role gate membership sync failed:', err.message); }
-    const lost = gated.filter(ch => !roleGateAllows(userId, ch)).map(ch => ch.code);
-    cutOff?.(userId, lost, 'This channel needs a role you do not hold');
-    pushChannelList(userId);
-  }
-
-  // Which channels someone is in follows what they may see: every channel
-  // while they hold View All Channels or Administrator, and out again of the
-  // ones that added once they do not.
+  // Someone's roles or settings changed, and with them what they see and what
+  // they may do in each channel.
   function syncChannels(userId) {
-    if (userHasPermission(userId, 'view_all_channels')) pushChannelList(userId);
-    else syncSeeAllMemberships(userId);
-    syncRoleGateRooms(userId);
+    follow(sync(db, { userId }));
+    pushChannelList(userId);
+  }
+  function syncEveryone() {
+    const changes = sync(db);
+    follow(changes);
+    const done = new Set(changes.map(c => c.userId));
+    for (const id of new Set([...io.sockets.sockets.values()].filter(s => s.user).map(s => s.user.id))) if (!done.has(id)) pushChannelList(id);
   }
 
   // ── Notify helper: push one user's recomputed role state to their sockets ──
@@ -109,9 +85,18 @@ module.exports = function createRoleRefresh(ctx) {
     for (const [code] of state.channelUsers) { emitOnlineUsers(code); }
     for (const roleId of roleIds) {
       const affected = db.prepare('SELECT DISTINCT user_id FROM user_roles WHERE role_id = ?').all(roleId);
-      for (const row of affected) { pushUserRoleState(row.user_id); syncChannels(row.user_id); }
+      for (const row of affected) pushUserRoleState(row.user_id);
     }
+    syncEveryone();
   }
 
-  return { pushChannelList, syncChannels, pushUserRoleState, refreshRoleHolders, refreshEveryone };
+  // The same for what Everyone may do. Offline people too, as it can open
+  // every channel or close them again.
+  function refreshAllMembers() {
+    for (const [code] of state.channelUsers) emitOnlineUsers(code);
+    for (const { id } of db.prepare('SELECT id FROM users WHERE COALESCE(is_guest, 0) = 0').all()) pushUserRoleState(id);
+    syncEveryone();
+  }
+
+  return { pushChannelList, follow, syncChannels, syncEveryone, pushUserRoleState, refreshRoleHolders, refreshEveryone, refreshAllMembers };
 };

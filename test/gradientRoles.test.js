@@ -18,6 +18,7 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 const { io } = require('socket.io-client');
+const joinChannel = require('./joinChannel');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 3417;
@@ -100,7 +101,7 @@ test('gradient roles: saved, validated and carried to clients', async (t) => {
   A.emit('enter-channel', { code });
   const B = await client(bob.token, true);
   const L = await client(dave.token, false);   // an older app, full lists only
-  for (const s of [B, L]) { s.emit('join-channel', { code }); await wait(100); s.emit('enter-channel', { code }); }
+  for (const s of [B, L]) { joinChannel(A, s, code); await wait(100); s.emit('enter-channel', { code }); }
   await wait(800);
 
   const rare = await ask(A, 'create-role', { name: 'Rare', level: 5, color: '#ff0000', color2: '#0000ff', shimmer: true });

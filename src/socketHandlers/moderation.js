@@ -2,12 +2,12 @@
 
 const bcrypt = require('bcryptjs');
 const { utcStamp, isInt } = require('./helpers');
-const { clearChannelRuntimeState } = require('../channelRotation');
+const { clearChannelRuntimeState } = require('../channelRuntime');
 const { ipBanRefusal, isStaff } = require('../ipBanGuard');
 const { deletableSql } = require('../protectedMessages');
 const { scrubUserMessages } = require('../scrubMessages');
 const { revokeSessions, forgetSession } = require('../auth');
-const { dropChannelRoles } = require('../channelMemberRemoval');
+const { removeChannelMember } = require('../channelMemberRemoval');
 const registerModerationReview = require('./moderationReview');
 
 // A scrub or purge leaves protected messages, and thread heads holding one,
@@ -43,7 +43,7 @@ function bulkRemoveDetails(summary, accounts) {
 module.exports = function register(socket, ctx) {
   registerModerationReview(socket, ctx);
   const { io, db, state, userHasPermission, getUserEffectiveLevel,
-          emitOnlineUsers, broadcastVoiceUsers, getEnrichedChannels, logAudit,
+          emitOnlineUsers, broadcastVoiceUsers, logAudit,
           invalidateIpBanCache, sendChannelMembers, handleVoiceLeave, messageLog } = ctx;
   const { channelUsers, voiceUsers } = state;
   const _audit = (typeof logAudit === 'function') ? logAudit : () => {};
@@ -166,7 +166,7 @@ module.exports = function register(socket, ctx) {
   socket.on('kick-user', async (data) => {
     if (!data || typeof data !== 'object') return;
     const kickCode = socket.currentChannel;
-    const kickCh = kickCode ? db.prepare('SELECT id FROM channels WHERE code = ?').get(kickCode) : null;
+    const kickCh = kickCode ? db.prepare('SELECT id, code, name FROM channels WHERE code = ?').get(kickCode) : null;
     if (!socket.user.isAdmin && !userHasPermission(socket.user.id, 'kick_user', kickCh ? kickCh.id : null)) {
       return socket.emit('error-msg', 'You don\'t have permission to kick users');
     }
@@ -177,17 +177,16 @@ module.exports = function register(socket, ctx) {
     // A one to one DM belongs to its two people: nobody kicks from it. A
     // moderator who is not the admin kicks only from a channel they are in.
     if (kickCh) {
-      const kc = db.prepare('SELECT is_dm, is_group, role_gate FROM channels WHERE id = ?').get(kickCh.id);
+      const kc = db.prepare('SELECT is_dm, is_group FROM channels WHERE id = ?').get(kickCh.id);
       if (kc && kc.is_dm && !kc.is_group) return socket.emit('error-msg', 'You can\'t kick someone from a DM');
-      if (!socket.user.isAdmin && (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(kickCh.id, socket.user.id)
-          || (kc && !kc.is_dm && !ctx.roleGateAllows(socket.user.id, { id: kickCh.id, role_gate: kc.role_gate })))) {
+      if (!socket.user.isAdmin && ctx.openRefusal(socket.user, kickCh.id)) {
         return socket.emit('error-msg', 'You can only kick from a channel you are in');
       }
     }
 
     if (!socket.user.isOwner) {
-      const myLevel = getUserEffectiveLevel(socket.user.id, kickCh ? kickCh.id : null);
-      const targetLevel = getUserEffectiveLevel(data.userId, kickCh ? kickCh.id : null);
+      const myLevel = getUserEffectiveLevel(socket.user.id);
+      const targetLevel = getUserEffectiveLevel(data.userId);
       if (targetLevel >= myLevel) {
         return socket.emit('error-msg', 'You can\'t kick a user with equal or higher rank');
       }
@@ -223,33 +222,10 @@ module.exports = function register(socket, ctx) {
       for (const ts of targetSockets) ts.emit('kicked', { channelCode: code, group: true, reason: kickReason });
       await ctx.leaveGroupDm(code, data.userId, []);
     } else {
-      if (kickCh) {
-        db.prepare('DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?').run(kickCh.id, data.userId);
-        const subs = db.prepare('SELECT id FROM channels WHERE parent_channel_id = ?').all(kickCh.id);
-        const delSub = db.prepare('DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?');
-        subs.forEach(s => delSub.run(s.id, data.userId));
-        // Roles they held in that channel go too.
-        dropChannelRoles(db, data.userId, [kickCh.id, ...subs.map(s => s.id)]);
-      }
-
       if (targetInfo) {
         io.to(targetInfo.socketId).emit('kicked', { channelCode: code, reason: kickReason });
       }
-
-      // Out of the call as well as the chat, before the code rotates below:
-      // someone still in the voice room would be handed the new code.
-      const subCodes = kickCh ? db.prepare('SELECT code FROM channels WHERE parent_channel_id = ?').all(kickCh.id).map(r => r.code) : [];
-      ctx.liveAccess?.cutOff(data.userId, [code, ...subCodes], 'You were kicked from this channel');
-
-      for (const ts of targetSockets) {
-        if (ts.currentChannel === code) ts.currentChannel = null;
-        ts.leave(`channel:${code}`);
-        if (kickCh) {
-          const subs = db.prepare('SELECT code FROM channels WHERE parent_channel_id = ?').all(kickCh.id);
-          subs.forEach(sub => ts.leave(`channel:${sub.code}`));
-        }
-        ts.emit('channels-list', getEnrichedChannels(data.userId, false, (room) => ts.join(room)));
-      }
+      if (kickCh) removeChannelMember(ctx, kickCh, data.userId, { quiet: true, reason: 'You were kicked from this channel', toast: false });
     }
 
     if (channelRoom) {
@@ -288,7 +264,6 @@ module.exports = function register(socket, ctx) {
     // Last, since everything above still addresses the channel by its old
     // code: a kicked person must not be able to walk back into a private
     // channel with the code they already know.
-    if (kickCh && typeof ctx.rotatePrivateCodesAfterRemoval === 'function') ctx.rotatePrivateCodesAfterRemoval(kickCh.id);
   });
 
   // ── Scrub a banned person's messages ────────────────────

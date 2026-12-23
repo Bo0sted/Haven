@@ -5,17 +5,22 @@ const path = require('path');
 const { sanitizeText, VALID_ROLE_PERMS, POWER_PERMS, CHANNEL_NAME_RE, roleMenuContent, normalizeWordGroups, validEscalation } = require('./socketHandlers/helpers');
 const { sniffImageType, stripImageBuffer } = require('./imageMetadata');
 const { isPortableEmoji, cleanEmojiName } = require('./builtinEmojis');
-const { generateUniqueChannelCode } = require('./channelRotation');
+const { generateUniqueChannelCode } = require('./channelRuntime');
 const diskGuard = require('./diskGuard');
 const { STAGING_DIR } = require('./paths');
-const { MEMBER_PERMS, getAdminRoleId } = require('./roleDefaults');
+const { MEMBER_PERMS, EVERYONE_PERMS, getAdminRoleId } = require('./roleDefaults');
 const { rankedIds, setRoleOrder } = require('./roleOrder');
+const { everyonePerms, setEveryonePerms } = require('./everyone');
+const { CHANNEL_PERMS, EVERYONE, setLine, setReadOnly, setUpChannel, setPrivate, setRequiredRoles, openedByRoles } = require('./accessLists');
+const { keepOut, sync: syncMembers } = require('./channelMembership');
+const { runSync } = require('./db/transactionSteps');
 const { normalizeHost } = require('../public/js/automod-rules.js');
 const { BUILTIN_THEMES, isThemeFilename, parseThemeMetadata } = require('./themeMetadata');
 const memberDefaults = require('./memberDefaults');
 const { MEDIA_GROUP_LAYOUTS } = require('./mediaGroup');
 const FORMAT = 'haven-server-template';
-const VERSION = 1;
+// 2: Everyone has permissions of its own.
+const VERSION = 2;
 const LIMITS = { bytes: 12 * 1024 * 1024, asset: 2 * 1024 * 1024, theme: 512 * 1024, assets: 8 * 1024 * 1024, assetCount: 200, channels: 500, roles: 100, posts: 500, post: 16000, webhooks: 200, domains: 2000, menus: 50, access: 5000, emojis: 500, stickers: 500, categories: 200 };
 const SORT_MODES = ['manual', 'alpha', 'created', 'oldest', 'dynamic'];
 const ROLLBACK = Symbol('rollback');
@@ -50,10 +55,9 @@ const CHANNEL_FIELDS = [
   ['reactions', 'reactions_enabled', 'flag', null, true], ['nsfw', 'is_nsfw', 'flag', null, false], ['sortAlphabetical', 'sort_alphabetical', 'flag', null, false],
   ['cleanupExempt', 'cleanup_exempt', 'flag', null, false], ['welcome', 'show_welcome', 'flag', null, false],
   ['slowMode', 'slow_mode_interval', 'range', [0, 3600], 0], ['voiceUserLimit', 'voice_user_limit', 'range', [0, 99], 0],
-  ['afkMinutes', 'afk_timeout_minutes', 'range', [0, 1440], 0], ['codeRotationInterval', 'code_rotation_interval', 'range', [1, 10000], 60],
+  ['afkMinutes', 'afk_timeout_minutes', 'range', [0, 1440], 0],
   ['notifications', 'notification_type', 'enum', ['default', 'announcement'], 'default'], ['voiceBitrate', 'voice_bitrate', 'enum', [0, 32, 64, 96, 128, 256, 512], 0],
-  ['codeVisibility', 'code_visibility', 'enum', ['public', 'private'], 'public'], ['codeMode', 'code_mode', 'enum', ['static', 'dynamic'], 'static'],
-  ['codeRotationType', 'code_rotation_type', 'enum', ['time', 'joins'], 'time'], ['autoDeleteMode', 'auto_delete_mode', 'enum', ['delete', 'clear'], 'delete'],
+  ['autoDeleteMode', 'auto_delete_mode', 'enum', ['delete', 'clear'], 'delete'],
 ];
 const TEMPLATE_FIELDS = { isPrivate: 'boolean', isForum: 'boolean', readOnly: 'boolean', announcement: 'boolean', mediaEnabled: 'boolean', voiceEnabled: 'boolean', addAllMembers: 'boolean', temporary: 'boolean', slowMode: 'number', duration: 'number', topic: 'string' };
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -194,13 +198,14 @@ async function exportTemplate(db, opts = {}) {
     if (adminOnly.length) warnings.push(`Left out ${adminOnly.join(', ')} from role ${r.name}: templates never hand out admin-only permissions`);
     return {
       ref: roleRef.get(r.id), name: uniqueIn(roleNames, tidy(r.name, 30, 'Role'), 30), level: Math.min(99, Math.max(0, Math.round(Number(r.level) || 0))),
-      scope: r.scope === 'channel' ? 'channel' : 'server', color: typeof r.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(r.color) ? r.color : null,
-      autoAssign: !!r.auto_assign, linkChannelAccess: !!r.link_channel_access, icon: r.icon ? await addAsset(r.icon) : null,
+      color: typeof r.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(r.color) ? r.color : null,
+      autoAssign: !!r.auto_assign, icon: r.icon ? await addAsset(r.icon) : null,
       maxUploadMb: Number.isInteger(r.max_upload_mb) && r.max_upload_mb >= 1 && r.max_upload_mb <= 102400 ? r.max_upload_mb : null,
       permissions: allowed.filter((p) => !LEFT_OUT.includes(p)),
       denied: perms.filter((p) => p.role_id === r.id && !p.allowed && VALID_ROLE_PERMS.includes(p.permission)).map((p) => p.permission),
     };
   });
+  const everyone = everyonePerms(db).filter((p) => EVERYONE_PERMS.includes(p) || !warnings.push(`Left out ${p} from Everyone: a template cannot give everyone more than a new server does`));
   const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
   const channels = chRows.map((r) => {
     const o = { ref: chRef.get(r.id), name: chName.get(r.id) };
@@ -212,10 +217,10 @@ async function exportTemplate(db, opts = {}) {
       const v = kind === 'flag' ? !!raw : kind === 'range' ? Math.min(arg[1], Math.max(arg[0], Number(raw) || 0)) : arg.includes(raw) ? raw : dflt;
       if (v !== dflt) o[k] = v;
     }
-    const gate = parse(r.role_gate);
-    const gateRoles = gate && Array.isArray(gate.roles) ? gate.roles.map((id) => roleRef.get(Number(id))).filter(Boolean) : [];
-    if (gateRoles.length) o.roleGate = { mode: gate.mode === 'all' ? 'all' : 'any', roles: gateRoles.slice(0, 50) };
-    if (r.default_role_id && roleRef.has(r.default_role_id)) o.defaultRole = roleRef.get(r.default_role_id);
+    if (r.parent_channel_id && r.access_synced) o.synced = true;
+    // The roles that open a private channel. Lines for single people never travel.
+    const gateRoles = openedByRoles(db, r.id).map((id) => roleRef.get(id)).filter(Boolean);
+    if (gateRoles.length) o.roleGate = { mode: 'any', roles: gateRoles.slice(0, 50) };
     const afk = r.afk_sub_code && byCode.get(r.afk_sub_code);
     if (afk && afk.parent_channel_id === r.id) o.afkChannel = chRef.get(afk.id);
     // "Disconnect from voice" instead of moving idle people (#5801).
@@ -231,8 +236,6 @@ async function exportTemplate(db, opts = {}) {
     if (r.auto_delete_mode === 'clear' && r.auto_delete_interval_hours) o.autoDeleteHours = Math.min(720, Math.max(1, Math.round(Number(r.auto_delete_interval_hours) || 1)));
     return o;
   });
-  const roleChannelAccess = cap(db.prepare('SELECT * FROM role_channel_access').all().filter((a) => roleRef.has(a.role_id) && chRef.has(a.channel_id))
-    .map((a) => ({ role: roleRef.get(a.role_id), channel: chRef.get(a.channel_id), grantOnPromote: !!a.grant_on_promote, revokeOnDemote: !!a.revoke_on_demote })), LIMITS.access, 'role channel access rows');
   // A menu's text is not exported: an import always posts the standard text
   // the menu's roles make.
   const menuEmoji = (e) => isPortableEmoji(e);
@@ -293,7 +296,7 @@ async function exportTemplate(db, opts = {}) {
   const template = {
     format: FORMAT, version: VERSION, exportedAt: new Date().toISOString(), havenVersion,
     meta: { name: fit(meta.name || settings.server_name || 'Haven server', 60), description: fit(meta.description, 500), author: fit(meta.author, 60) },
-    server, roles, channels, roleChannelAccess, roleMenus, webhooks, posts: postList, automodDomains, emojis, stickers, assets,
+    server, roles, everyone, channels, roleMenus, webhooks, posts: postList, automodDomains, emojis, stickers, assets,
   };
   return { template, warnings };
 }
@@ -357,6 +360,12 @@ function validateTemplate(input) {
       icon: asset(r.icon, `${at}.icon`), maxUploadMb: c.int(r.maxUploadMb, 1, 102400, `${at}.maxUploadMb`, null), permissions: allowed.filter((p) => !LEFT_OUT.includes(p)), denied: permsOf(r.denied, 'denied').filter((p) => VALID_ROLE_PERMS.includes(p)),
     };
   }).filter(Boolean);
+  // What everyone may do. In a template from before that was a thing of its
+  // own, it is what the role new members get allows. Like that role, it never
+  // holds more than the stock permissions of a member.
+  const everyone = Array.isArray(input.everyone) ? c.list(input.everyone, 100, 'everyone') : out.roles.find((r) => r.autoAssign && r.scope === 'server')?.permissions;
+  out.everyone = everyone ? [...new Set(everyone.filter((p) => EVERYONE_PERMS.includes(p)))] : null;
+  if (Array.isArray(input.everyone) && everyone.some((p) => !EVERYONE_PERMS.includes(p))) warnings.push('Left out some permissions from Everyone: a template cannot give everyone more than a new server does');
   out.channels = c.list(input.channels, LIMITS.channels, 'channels').map((ch, i) => {
     const at = `channels[${i}]`;
     if (!isObj(ch)) return c.fail(at, 'expected an object');
@@ -364,7 +373,7 @@ function validateTemplate(input) {
     if (!name || name.length > 50 || !CHANNEL_NAME_RE.test(name)) c.fail(`${at}.name`, 'expected a channel name of 1-50 letters, numbers, spaces, emoji or - ! ? . , \' & +');
     const o = {
       ref: c.ref(ch.ref, `${at}.ref`), name, category: c.opt(ch.category, (v) => c.name(v, 30, `${at}.category`)), parent: c.opt(ch.parent, (v) => c.ref(v, `${at}.parent`)),
-      topic: c.text(ch.topic, 256, `${at}.topic`), afkChannel: c.opt(ch.afkChannel, (v) => c.ref(v, `${at}.afkChannel`)), afkDisconnect: ch.afkDisconnect === true, defaultRole: c.opt(ch.defaultRole, (v) => c.ref(v, `${at}.defaultRole`)),
+      topic: c.text(ch.topic, 256, `${at}.topic`), afkChannel: c.opt(ch.afkChannel, (v) => c.ref(v, `${at}.afkChannel`)), afkDisconnect: ch.afkDisconnect === true, synced: ch.synced === true && !!ch.parent, defaultRole: c.opt(ch.defaultRole, (v) => c.ref(v, `${at}.defaultRole`)),
       autoDeleteHours: c.int(ch.autoDeleteHours, 1, 720, `${at}.autoDeleteHours`, null),
       roleGate: c.opt(ch.roleGate, (g) => (isObj(g) ? { mode: c.pick(g.mode, ['any', 'all'], `${at}.roleGate.mode`, 'any'), roles: c.list(g.roles, 50, `${at}.roleGate.roles`).map((x) => c.ref(x, `${at}.roleGate.roles`)) } : c.fail(`${at}.roleGate`, 'expected an object'))),
       forumTags: c.opt(ch.forumTags, (tags) => {
@@ -378,6 +387,8 @@ function validateTemplate(input) {
       } : c.fail(`${at}.forumLayout`, 'expected an object'))),
     };
     for (const [k, , kind, arg, dflt] of CHANNEL_FIELDS) o[k] = kind === 'flag' ? c.flag(ch[k], `${at}.${k}`, dflt) : kind === 'range' ? c.int(ch[k], arg[0], arg[1], `${at}.${k}`, dflt) : c.pick(ch[k], arg, `${at}.${k}`, dflt);
+    // Older templates could hide a channel's code, which made it private.
+    if (ch.codeVisibility === 'private') o.private = true;
     return o;
   }).filter(Boolean);
   const chByRef = new Map(), roleByRef = new Map(), siblings = new Set(), roleNames = new Set();
@@ -487,7 +498,7 @@ function thresholdsToTicks(tpl) {
 
 async function applyTemplate(db, tpl, opts = {}) {
   thresholdsToTicks(tpl);
-  const { mode = 'merge', actorId = null, uploadsDir = null, themesDir = null, dryRun = false, posts: withPosts = true, webhooks: withWebhooks = true, joinMembers = true, installThemes = false, hasRoom = diskGuard.hasHeadroom } = opts;
+  const { mode = 'merge', actorId = null, uploadsDir = null, themesDir = null, dryRun = false, posts: withPosts = true, webhooks: withWebhooks = true, joinMembers = true, onMembers = null, installThemes = false, hasRoom = diskGuard.hasHeadroom } = opts;
   const replace = mode === 'replace';
   const r = {
     mode: replace ? 'replace' : 'merge', dryRun,
@@ -530,6 +541,7 @@ async function applyTemplate(db, tpl, opts = {}) {
     if (!dryRun) throw Object.assign(new Error('The server is low on disk space, so the template was not imported. Free some space and try again.'), { code: 'TEMPLATE_DISK_FULL' });
     warn('The server is low on disk space, so importing this template would be refused');
   }
+  const moved = []; // who came into a channel or lost it, for the people online
   const run = () => {
     const now = Date.now();
     const roleId = new Map(), chId = new Map(), touched = new Set();
@@ -548,7 +560,6 @@ async function applyTemplate(db, tpl, opts = {}) {
     };
     const handedOut = new Set([
       ...db.prepare('SELECT id FROM roles WHERE auto_assign = 1').all().map((x) => x.id),
-      ...db.prepare('SELECT default_role_id AS id FROM channels WHERE default_role_id IS NOT NULL').all().map((x) => x.id),
     ]);
     for (const row of db.prepare('SELECT data FROM role_menus').all()) {
       try { (JSON.parse(row.data).roles || []).forEach((e) => handedOut.add(e.roleId)); } catch { /* a malformed menu offers no roles */ }
@@ -577,15 +588,22 @@ async function applyTemplate(db, tpl, opts = {}) {
       if (auto) db.prepare('UPDATE roles SET auto_assign = 0 WHERE auto_assign = 1').run();
       // A role that is already here keeps its place in the order.
       const place = (found && role.level > 0 && db.prepare('SELECT level FROM roles WHERE id = ?').get(found).level) || 0;
-      const vals = [place, role.scope, role.color, auto ? 1 : 0, role.linkChannelAccess ? 1 : 0, url(role.icon), role.maxUploadMb];
-      const id = found || db.prepare('INSERT INTO roles (name, level, scope, color, auto_assign, link_channel_access, icon, max_upload_mb) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(role.name, ...vals).lastInsertRowid;
-      if (found) db.prepare('UPDATE roles SET name = ?, level = ?, scope = ?, color = ?, auto_assign = ?, link_channel_access = ?, icon = ?, max_upload_mb = ? WHERE id = ?').run(role.name, ...vals, found);
+      const vals = [place, role.color, auto ? 1 : 0, url(role.icon), role.maxUploadMb];
+      const id = found || db.prepare('INSERT INTO roles (name, level, color, auto_assign, icon, max_upload_mb) VALUES (?, ?, ?, ?, ?, ?)').run(role.name, ...vals).lastInsertRowid;
+      if (found) db.prepare('UPDATE roles SET name = ?, level = ?, color = ?, auto_assign = ?, icon = ?, max_upload_mb = ? WHERE id = ?').run(role.name, ...vals, found);
       if (role.level > 0 && !place) toPlace.add(id);
       setPerms(id, role);
       r.rolePermissions[role.name] = { id, level: role.level, permissions: role.level > 0 ? role.permissions : [], denied: role.level > 0 ? role.denied : [] };
       roleId.set(role.ref, id);
       (found ? r.updated : r.created).roles.push(role.name);
       if (auto) autoRole = id;
+    }
+    // Everyone is always here already, so only a replace changes it.
+    const base = everyonePerms(db);
+    if (replace && tpl.everyone && (base.length !== tpl.everyone.length || base.some((p) => !tpl.everyone.includes(p)))) {
+      setEveryonePerms(db, tpl.everyone);
+      r.updated.roles.push('Everyone');
+      r.everyone = tpl.everyone;
     }
     // New roles go where the template has them: right below the role above
     // them there, else right above the one below, else at the bottom, with
@@ -604,8 +622,6 @@ async function applyTemplate(db, tpl, opts = {}) {
     const existing = db.prepare('SELECT id, name, parent_channel_id, position, show_welcome FROM channels WHERE is_dm = 0 ORDER BY position, id').all();
     const hadWelcome = existing.find((x) => x.show_welcome);
     const matched = new Set();
-    const users = joinMembers ? db.prepare('SELECT id FROM users').all() : [];
-    const addMember = db.prepare('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)');
     const newCode = () => generateUniqueChannelCode(db, () => crypto.randomBytes(4).toString('hex'));
     let pos = existing.reduce((m, x) => Math.max(m, x.position || 0), 0);
     const channelOrder = new Map(tpl.channels.map((ch, i) => [ch.ref, i + 1]));
@@ -618,19 +634,44 @@ async function applyTemplate(db, tpl, opts = {}) {
       chId.set(ch.ref, id);
       touched.add(ch.ref);
       (found ? r.updated : r.created).channels.push(ch.name);
-      if (!found && actorId) addMember.run(id, actorId);
-      if (!found && !ch.private && !ch.roleGate) users.forEach((u) => addMember.run(id, u.id));
       const cols = {
         name: ch.name, category: ch.category, parent_channel_id: parentId, topic: ch.topic, position: replace ? channelOrder.get(ch.ref) : ++pos,
-        role_gate: ch.roleGate && ch.roleGate.roles.length ? JSON.stringify({ mode: ch.roleGate.mode, roles: ch.roleGate.roles.map((x) => roleId.get(x)) }) : null,
-        default_role_id: ch.defaultRole && !powerfulRole(roleId.get(ch.defaultRole)) ? roleId.get(ch.defaultRole) : null, forum_tags: ch.forumTags && ch.forumTags.length ? JSON.stringify(ch.forumTags) : null,
+        forum_tags: ch.forumTags && ch.forumTags.length ? JSON.stringify(ch.forumTags) : null,
         forum_layout: ch.forumLayout ? JSON.stringify({ ...ch.forumLayout, at: now }) : null, auto_delete_interval_hours: ch.autoDeleteMode === 'clear' ? ch.autoDeleteHours : null,
         expires_at: ch.autoDeleteMode === 'clear' && ch.autoDeleteHours ? new Date(now + ch.autoDeleteHours * 3600000).toISOString() : null,
       };
-      for (const [k, col, kind] of CHANNEL_FIELDS) cols[col] = kind === 'flag' ? (ch[k] ? 1 : 0) : ch[k];
-      if (ch.defaultRole && !cols.default_role_id) warn(`#${ch.name} does not give everyone who joins the ${tpl.roles.find((x) => x.ref === ch.defaultRole).name} role, because it carries more than the Member role has`);
+      for (const [k, col, kind] of CHANNEL_FIELDS) if (k !== 'private' && k !== 'readOnly') cols[col] = kind === 'flag' ? (ch[k] ? 1 : 0) : ch[k];
+      if (ch.defaultRole && powerfulRole(roleId.get(ch.defaultRole))) warn(`#${ch.name} does not give everyone who joins the ${tpl.roles.find((x) => x.ref === ch.defaultRole).name} role, because it carries more than the Member role has`);
       if (ch.welcome && !replace && hadWelcome) cols.show_welcome = 0, warn(`#${ch.name} was not made the welcome channel, because this server already has one`);
       db.prepare(`UPDATE channels SET ${Object.keys(cols).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(cols), id);
+      const line = (who, perm, allowed) => runSync(setLine(db, id, who, perm, allowed));
+      // Each of several roles on its own would let in more people than the
+      // template's channel did when it asked for all of them.
+      const all = ch.roleGate && ch.roleGate.mode === 'all' && ch.roleGate.roles.length > 1;
+      if (all) warn(`#${ch.name} asked for several roles at once, which a channel no longer can, so it is private and nobody was let in`);
+      const gate = ch.roleGate && !all ? ch.roleGate.roles.map((x) => roleId.get(x)) : [];
+      const shut = ch.private || all || gate.length > 0;
+      // A new sub-channel starts from its parent's permissions, and what the
+      // template says is different there gives it its own.
+      if (!found) runSync(setUpChannel(db, id, { isPrivate: shut && !(parentId && ch.synced) }));
+      const synced = !!ch.synced && !!db.prepare('SELECT access_synced FROM channels WHERE id = ?').get(id).access_synced;
+      if (found && ch.synced && !synced) warn(`#${ch.name} keeps permissions of its own, apart from its parent channel's`);
+      if (!synced) runSync(setReadOnly(db, id, !!ch.readOnly));
+      if (synced) {
+        // Whatever the template said about the parent holds here.
+      } else if (found) {
+        const hadRoles = openedByRoles(db, id).length > 0;
+        if (gate.length || hadRoles) moved.push(...setRequiredRoles(db, id, gate));
+        if (!gate.length && shut !== !!db.prepare('SELECT is_private FROM channels WHERE id = ?').get(id).is_private) moved.push(...setPrivate(db, id, shut));
+      } else {
+        gate.forEach((x) => line({ roleId: x }, 'see_channel', true));
+        if (actorId && shut) line({ userId: actorId }, 'see_channel', true);
+        if (!shut && !joinMembers) keepOut(db, id);
+      }
+      // What everyone in the channel used to get by a role of its own.
+      if (ch.defaultRole && !powerfulRole(roleId.get(ch.defaultRole))) {
+        for (const p of tpl.roles.find((x) => x.ref === ch.defaultRole).permissions) if (CHANNEL_PERMS.includes(p)) line(EVERYONE, p, true);
+      }
     }
     const extra = existing.filter((x) => !matched.has(x.id));
     r.extra.channels = extra.map((x) => x.name);
@@ -639,8 +680,12 @@ async function applyTemplate(db, tpl, opts = {}) {
     if (welcome && replace) db.prepare('UPDATE channels SET show_welcome = 0 WHERE is_dm = 0 AND id != ?').run(chId.get(welcome.ref));
     for (const ch of tpl.channels) if (ch.afkChannel && touched.has(ch.ref)) db.prepare('UPDATE channels SET afk_sub_code = (SELECT code FROM channels WHERE id = ?) WHERE id = ?').run(chId.get(ch.afkChannel), chId.get(ch.ref));
     for (const ch of tpl.channels) if (!ch.afkChannel && ch.afkDisconnect && touched.has(ch.ref)) db.prepare("UPDATE channels SET afk_sub_code = '__leave__' WHERE id = ?").run(chId.get(ch.ref));
-    const access = db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO role_channel_access (role_id, channel_id, grant_on_promote, revoke_on_demote) VALUES (?, ?, ?, ?)`);
-    for (const a of tpl.roleChannelAccess) r.counts.access += access.run(roleId.get(a.role), chId.get(a.channel), a.grantOnPromote ? 1 : 0, a.revokeOnDemote ? 1 : 0).changes;
+    // Older templates list the channels a role opened.
+    for (const a of tpl.roleChannelAccess) {
+      if (!a.grantOnPromote || !touched.has(a.channel) || !tpl.roles.find((x) => x.ref === a.role).linkChannelAccess) continue;
+      runSync(setLine(db, chId.get(a.channel), { roleId: roleId.get(a.role) }, 'see_channel', true));
+      r.counts.access++;
+    }
     const cur = new Map(db.prepare('SELECT key, value FROM server_settings').all().map((x) => [x.key, x.value]));
     const set = (key, value, force = false) => {
       if (value === null || value === undefined || cur.get(key) === value) return;
@@ -718,6 +763,7 @@ async function applyTemplate(db, tpl, opts = {}) {
     for (const e of emojis) if (emo.run(e.name, urls[e.asset].file, actorId).changes) r.created.emojis.push(e.name);
     const stk = db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO stickers (name, pack_name, filename, uploaded_by) VALUES (?, ?, ?, ?)`);
     for (const st of stickers) if (stk.run(st.name, st.pack, urls[st.asset].file, actorId).changes) r.created.stickers.push(st.name);
+    moved.push(...syncMembers(db));
   };
   // Files go in before the database changes, and come out again if those
   // fail: an unused image costs a little space, a row pointing at a missing
@@ -747,6 +793,7 @@ async function applyTemplate(db, tpl, opts = {}) {
     }
     if (err !== ROLLBACK) throw err;
   }
+  if (!dryRun) onMembers?.(moved);
   r.created.files = files.filter((f) => tpl.assets[f.name]?.kind !== 'theme').map((f) => f.name);
   r.created.themes = files.filter((f) => tpl.assets[f.name]?.kind === 'theme').map((f) => f.name);
   return r;

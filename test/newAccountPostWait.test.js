@@ -14,6 +14,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { io } = require('socket.io-client');
 const Database = require('better-sqlite3');
+const joinChannel = require('./joinChannel');
 
 const PORT = 3437;
 const BASE = `http://localhost:${PORT}`;
@@ -107,7 +108,7 @@ test('new accounts wait before posting', async (t) => {
   A.emit('create-channel', { name: 'lounge' });
   const code = (await list).find((c) => c.name === 'lounge').code;
   A.emit('enter-channel', { code });
-  for (const s of [N, O]) { s.emit('join-channel', { code }); await wait(150); s.emit('enter-channel', { code }); }
+  for (const s of [N, O]) { joinChannel(A, s, code); await wait(150); s.emit('enter-channel', { code }); }
   await wait(300);
 
   const inLounge = (text) => ({ event: 'new-message', filter: (d) => d && d.channelCode === code && d.message && d.message.content === text });

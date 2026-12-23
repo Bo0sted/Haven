@@ -5,7 +5,7 @@
 // as the SQLite handlers in messages.js.
 
 const createPermissions = require('./asyncPermissions');
-const { messageChannel, messageChannelMember } = require('../db/messageManagement');
+const { messageChannel } = require('../db/messageManagement');
 const { insertPoll, pollMessage, addPollVote, removePollVotes, pollVotes } = require('../db/polls');
 const { pollRequest, pollVotesView, parsePoll } = require('../polls');
 const { sanitizeText, stripRoleMentions, utcStamp } = require('./helpers');
@@ -138,9 +138,8 @@ function createPostgresPolls({ io, db, posting, readPositions, channelMembers })
       // message writes lock in.
       const result = await db.withTransaction(async tx => {
         const channel = await messageChannel(tx, code);
-        if (!channel || channel.is_group || !await messageChannelMember(tx, channel.id, user.id)) return null;
         const permissions = createPermissions(tx);
-        if (!user.isAdmin && !await permissions.roleGateAllows(user.id, channel)) return null;
+        if (!channel || channel.is_group || await permissions.memberRefusal(user, channel.id)) return null;
         const message = await pollMessage(tx, channel.id, data.messageId);
         const poll = message?.poll_data ? parsePoll(message.poll_data) : null;
         if (!poll) return null;

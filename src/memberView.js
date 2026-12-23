@@ -22,7 +22,7 @@
 const ALLOWED_TTL_MS = 30 * 1000;
 const SETTING = 'member_list_needs_permission';
 
-function createMemberView({ db, userHasPermission, roleGateAllows }) {
+function createMemberView({ db, userHasPermission }) {
   const STAFF_PERMS = ['view_all_members', 'kick_user', 'ban_user'];
 
   // Read once, then kept current by setHiding when the admin flips it.
@@ -85,12 +85,12 @@ function createMemberView({ db, userHasPermission, roleGateAllows }) {
     try {
       if (user.isAdmin || userHasPermission(user.id, 'view_channel_members') || isStaff(user)) return true;
       const shared = db.prepare(`
-        SELECT c.id, c.role_gate FROM channel_members mine
+        SELECT c.id FROM channel_members mine
         JOIN channel_members theirs ON theirs.channel_id = mine.channel_id
         JOIN channels c ON c.id = mine.channel_id
         WHERE mine.user_id = ? AND theirs.user_id = ? AND c.is_dm = 0
       `).all(user.id, targetId);
-      return shared.some(ch => roleGateAllows(user.id, ch) && userHasPermission(user.id, 'view_channel_members', ch.id));
+      return shared.some(ch => userHasPermission(user.id, 'view_channel_members', ch.id));
     } catch (err) {
       console.warn('[members] could not check whether a member is in view, refusing:', err.message);
       return false;
@@ -103,13 +103,14 @@ function createMemberView({ db, userHasPermission, roleGateAllows }) {
   function canOpenProfile(user, targetId) {
     if (canSeeMember(user, targetId)) return true;
     try {
-      return db.prepare(`
-        SELECT c.id, c.role_gate, c.is_dm FROM channel_members mine
+      return !!db.prepare(`
+        SELECT 1 FROM channel_members mine
         JOIN channels c ON c.id = mine.channel_id
         WHERE mine.user_id = ? AND (
           EXISTS (SELECT 1 FROM messages m WHERE m.user_id = ? AND m.channel_id = c.id)
           OR (c.is_dm = 1 AND EXISTS (SELECT 1 FROM channel_members theirs WHERE theirs.channel_id = c.id AND theirs.user_id = ?)))
-      `).all(user.id, targetId, targetId).some(ch => ch.is_dm || roleGateAllows(user.id, ch));
+        LIMIT 1
+      `).get(user.id, targetId, targetId);
     } catch (err) {
       console.warn('[members] could not check whether a profile may be opened, refusing:', err.message);
       return false;

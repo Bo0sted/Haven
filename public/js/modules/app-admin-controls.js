@@ -572,33 +572,6 @@ _bindAdminControls() {
     });
   }
 
-  // ── Server invite code (immediate, not part of Save flow) ──
-  document.getElementById('generate-server-code-btn')?.addEventListener('click', () => {
-    this.socket.emit('generate-server-code');
-  });
-  document.getElementById('clear-server-code-btn')?.addEventListener('click', async () => {
-    if (!await this._confirm(t('confirm.clear_invite_code'))) return;
-    this.socket.emit('clear-server-code');
-  });
-  document.getElementById('copy-server-code-btn')?.addEventListener('click', () => {
-    const code = document.getElementById('server-code-value')?.textContent;
-    if (code && code !== '-') {
-      const onCopied = () => this._showToast(t('toasts.server_code_copied'), 'success');
-      navigator.clipboard.writeText(code).then(onCopied).catch(() => {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = code;
-          ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-          document.body.appendChild(ta);
-          ta.focus(); ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-          onCopied();
-        } catch { /* could not copy */ }
-      });
-    }
-  });
-
   // ── Registration token (#5344), independent of whitelist ──
   document.getElementById('registration-token-enabled')?.addEventListener('change', (e) => {
     this.socket.emit('update-server-setting', {
@@ -656,7 +629,7 @@ _bindAdminControls() {
     if (!host) return;
     const all = (this.channels || []).filter(c =>
       !c.is_dm && !c.parent_channel_id &&
-      !c.is_private && c.code_visibility !== 'private'
+      !c.is_private
     );
     if (all.length === 0) {
       host.innerHTML = `<p class="muted-text" style="margin:4px 0;font-size:0.85rem">${t('settings.admin.invite_links.no_public_channels')}</p>`;
@@ -728,7 +701,7 @@ _bindAdminControls() {
 
     const tagsFor = (ch) => {
       const tags = [];
-      if (ch.is_private || ch.code_visibility === 'private') tags.push(t('settings.admin.guest_access.private'));
+      if (ch.is_private) tags.push(t('settings.admin.guest_access.private'));
       if (ch.text_enabled === 0 && ch.voice_enabled) tags.push(t('settings.admin.guest_access.voice'));
       return tags.length
         ? ` <small style="color:var(--text-muted)">(${tags.join(', ')})</small>` : '';
@@ -797,7 +770,7 @@ _bindAdminControls() {
 
   // ── Managed invite links (multi-code menu) ─────────
   const _invitePublicChannels = () => (this.channels || []).filter(c =>
-    !c.is_dm && !c.parent_channel_id && !c.is_private && c.code_visibility !== 'private');
+    !c.is_dm && !c.parent_channel_id && !c.is_private);
 
   // Build a list of public-channel checkboxes. selectedSet === null → all checked
   // ("grant all public"); otherwise only the ids in the set are checked.
@@ -861,14 +834,18 @@ _bindAdminControls() {
             ? `<span style="color:var(--danger,#e84a4a)">● ${t('settings.admin.invite_links.expired')}</span>`
             : `<span style="color:var(--green,#43b581)">● ${t('settings.admin.invite_links.active')}</span>`;
       const link = `${origin}/?invite=${encodeURIComponent(ic.code)}`;
-      const chCount = t(ic.channels.length === 1
+      const chCount = !ic.channels ? t('settings.admin.invite_links.channel_all') : t(ic.channels.length === 1
           ? 'settings.admin.invite_links.channel_one'
           : 'settings.admin.invite_links.channel_other', { count: ic.channels.length }
       );
+      const madeOn = ic.created_at ? this._fmtDateTime(ic.created_at) : '';
+      const madeBy = ic.old_code ? t('settings.admin.invite_links.from_old_code')
+        : ic.created_by_name ? t('settings.admin.invite_links.made_by', { name: ic.created_by_name, date: madeOn })
+          : t('settings.admin.invite_links.made_by_deleted', { date: madeOn });
       const uses = ic.max_uses > 0 ? `${ic.use_count} / ${ic.max_uses}` : `${ic.use_count}`;
       const expiry = ic.expires_at ? this._fmtDateTime(ic.expires_at) : t('settings.admin.invite_links.never');
       const label = ic.label ? this._escapeHtml(ic.label) : `<em style="opacity:.6">${t('settings.admin.invite_links.no_label')}</em>`;
-      const editorChannels = _inviteChannelChecks('invite-edit-channel-cb', new Set(ic.channels || []));
+      const editorChannels = _inviteChannelChecks('invite-edit-channel-cb', ic.channels ? new Set(ic.channels) : null);
       return `<div class="invite-code-card" data-id="${ic.id}" style="border:1px solid var(--border);border-radius:8px;padding:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="font-weight:600">${label} &nbsp;<code style="font-size:.85rem">${this._escapeHtml(ic.code)}</code></div>
@@ -881,6 +858,7 @@ _bindAdminControls() {
         <div style="font-size:.8rem;opacity:.8;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap">
           <span>${t('settings.admin.invite_links.grants')} ${chCount}</span><span>${t('settings.admin.invite_links.uses')} ${uses}</span><span>${t('settings.admin.invite_links.expires')} ${this._escapeHtml(expiry)}</span>
         </div>
+        <div style="font-size:.8rem;opacity:.8;margin-top:4px">${this._escapeHtml(madeBy)}</div>
         <div style="display:flex;gap:4px;margin-top:8px;flex-wrap:wrap">
           <button class="btn-sm" data-act="toggle">${t(ic.enabled ? 'settings.admin.invite_links.disable' : 'settings.admin.invite_links.enable')}</button>
           <button class="btn-sm" data-act="edit">${t('msg_toolbar.edit')}</button>

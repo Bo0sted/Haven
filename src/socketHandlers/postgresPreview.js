@@ -194,9 +194,8 @@ function setupPostgresPreview(io, db, { isIpBanned = () => false } = {}) {
     if (typeof code !== 'string' || !/^[a-f0-9]{8}$/i.test(code)) throw new Error('Invalid channel code');
     const ch = await db.prepare('SELECT * FROM channels WHERE code = ?').get(code);
     if (!ch) throw new Error('Channel not found');
-    const member = await db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(ch.id, socket.user.id);
-    if (!member && (!socket.user.isAdmin || ch.is_dm)) throw new Error('Not a member of this channel');
-    if (!socket.user.isAdmin && !await permissions.roleGateAllows(socket.user.id, ch)) throw new Error('This channel needs a role you do not hold');
+    const refusal = await permissions.openRefusal(socket.user, ch.id);
+    if (refusal) throw new Error(refusal);
     return ch;
   }
   async function emitSavedReads(userId, channelId = null) {
@@ -565,9 +564,9 @@ function registerBootstrapReads(socket, on, db, permissions, accessible) {
   on('get-invite-codes', async () => {
     const all = await canManage();
     if (!all && !await permissions.userHasPermission(socket.user.id, 'invite_users')) return;
-    const rows = await db.prepare(`SELECT ic.*, ic.spent AS use_count,
+    const rows = await db.prepare(`SELECT ic.*, ic.spent AS use_count, COALESCE(cu.display_name, cu.username) AS created_by_name,
       (ic.expires_at IS NOT NULL AND ic.expires_at <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')) AS is_expired
-      FROM invite_codes ic ${all ? '' : 'WHERE ic.created_by = ?'} ORDER BY ic.created_at DESC`).all(...(all ? [] : [socket.user.id]));
+      FROM invite_codes ic LEFT JOIN users cu ON cu.id = ic.created_by ${all ? '' : 'WHERE ic.created_by = ?'} ORDER BY ic.created_at DESC`).all(...(all ? [] : [socket.user.id]));
     for (const row of rows) {
       row.created_at = utcStamp(row.created_at);
       row.expires_at = utcStamp(row.expires_at);

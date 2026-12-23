@@ -18,7 +18,6 @@
 
 const bots = require('../botAccounts');
 const { issueBotToken, forgetSession, provisionNewUser } = require('../auth');
-const { joinDefaultChannels } = require('./channelList');
 
 module.exports = function register(socket, ctx) {
   const { io, db, userHasPermission, emitOnlineUsers, broadcastVoiceUsers, logAudit, auditStream, messageLog } = ctx;
@@ -131,10 +130,7 @@ module.exports = function register(socket, ctx) {
       const id = db.prepare('INSERT INTO users (username, password_hash, is_bot, bot_created_by) VALUES (?, ?, 1, ?)')
         .run(checked.name, bots.NO_PASSWORD, socket.user.id).lastInsertRowid;
       // The roles and channels a new member gets, without the welcome post.
-      // A member with no channel by then joins the default ones when they
-      // first connect; a bot joins them now, so its page shows them.
       provisionNewUser(db, id, checked.name, io, { welcome: false });
-      if (!db.prepare('SELECT 1 FROM channel_members WHERE user_id = ?').get(id)) joinDefaultChannels(db, id);
       bot = bots.getBot(db, id);
       token = issueBotToken(db, bot);
     } catch (err) {

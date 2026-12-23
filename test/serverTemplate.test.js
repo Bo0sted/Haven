@@ -10,6 +10,7 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'haven-template-'));
 process.env.HAVEN_DATA_DIR = path.join(ROOT, 'source');
 const { initDatabase } = require('../src/database');
 const tpl = require('../src/serverTemplate');
+const accessLists = require('../src/accessLists');
 const SECRET = 'SECRETMARKER';
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -37,14 +38,17 @@ const seed = () => {
   const role = (name, level, color, perms, auto = 0) => { const id = run('INSERT INTO roles (name, level, scope, color, auto_assign) VALUES (?, ?, ?, ?, ?)', name, level, 'server', color, auto).lastInsertRowid; perms.forEach((p) => run('INSERT INTO role_permissions (role_id, permission, allowed) VALUES (?, ?, 1)', id, p)); return id; };
   const tester = role('Tester', 10, '#C89B4E', ['upload_files', 'use_voice']);
   const ch = (name, extra = {}) => { const id = run('INSERT INTO channels (name, code, created_by) VALUES (?, ?, ?)', name, Math.random().toString(16).slice(2, 10).padEnd(8, '0'), admin).lastInsertRowid; const cols = Object.keys(extra); if (cols.length) source.prepare(`UPDATE channels SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(extra), id); run('INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)', id, admin); return id; };
-  const welcome = ch('welcome', { category: 'Start', position: 1, read_only: 1, topic: 'Start here', voice_enabled: 0 });
-  const rules = ch('rules', { category: 'Start', position: 2, read_only: 1 });
+  const welcome = ch('welcome', { category: 'Start', position: 1, topic: 'Start here', voice_enabled: 0 });
+  const rules = ch('rules', { category: 'Start', position: 2 });
   const general = ch('general', { category: 'Talk', position: 3, show_welcome: 1, slow_mode_interval: 5 });
   const forum = ch('ideas', { category: 'Talk', position: 4, is_forum: 1, forum_tags: JSON.stringify([{ name: 'Big', emoji: '🔶' }, { name: 'Small' }]), forum_layout: JSON.stringify({ view: 'gallery', tile: 12, shape: '4:3', locked: true, at: 1 }) });
   const lounge = ch('lounge', { category: 'Talk', position: 5, text_enabled: 0 });
-  const afk = ch('afk', { parent_channel_id: lounge, position: 6 });
+  const afk = ch('afk', { parent_channel_id: lounge, access_synced: 1, position: 6 });
   run('UPDATE channels SET afk_sub_code = (SELECT code FROM channels WHERE id = ?), afk_timeout_minutes = 10 WHERE id = ?', afk, lounge);
-  const staff = ch('testers', { category: 'Staff', position: 7, is_private: 1, role_gate: JSON.stringify({ mode: 'any', roles: [tester] }) });
+  const staff = ch('testers', { category: 'Staff', position: 7 });
+  accessLists.setRequiredRoles(source, staff, [tester]);
+  accessLists.toggleReadOnly(source, welcome, true);
+  accessLists.toggleReadOnly(source, rules, true);
   run("UPDATE channels SET afk_sub_code = '__leave__' WHERE id = ?", staff); // disconnect idle people (#5801)
   ch('secret-plans', { category: 'Staff', position: 8 });
   const dm = ch('dm-bob', { is_dm: 1 });
@@ -58,7 +62,6 @@ const seed = () => {
   const menu = run('INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)', general, admin, '🎭 Roles\n🧪  Tester').lastInsertRowid;
   run('INSERT INTO role_menus (message_id, channel_id, created_by, title, data) VALUES (?, ?, ?, ?, ?)', menu, general, admin, 'Roles', JSON.stringify({ roles: [{ roleId: tester, emoji: '🧪' }] }));
   run('INSERT INTO webhooks (channel_id, name, token, avatar_url, created_by, callback_url, callback_secret, subscribed_events) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', general, 'Guide', `${SECRET}token0000`, '/uploads/icon.png', admin, `http://127.0.0.1:9/${SECRET}`, `${SECRET}-cbsecret`, 'member-joined');
-  run('INSERT INTO role_channel_access (role_id, channel_id, grant_on_promote, revoke_on_demote) VALUES (?, ?, 1, 1)', tester, staff);
   run('INSERT INTO invite_codes (code, label, created_by) VALUES (?, ?, ?)', `${SECRET}inv`, 'friends', admin);
   run('INSERT OR REPLACE INTO automod_domains (domain, mode, include_subdomains, note, added_by) VALUES (?, ?, ?, ?, ?)', 'example.org', 'deny', 0, 'spam', admin);
   run('INSERT INTO custom_emojis (name, filename, uploaded_by) VALUES (?, ?, ?)', 'wave', 'hero.png', admin);
@@ -244,14 +247,38 @@ test('a template cannot hand out power through roles, role menus or channel defa
   assert.equal(db.prepare("SELECT auto_assign FROM roles WHERE name = 'Member'").get().auto_assign, 1);
   assert.deepEqual(perms('Boss'), ['ban_user']);
   assert.equal(db.prepare("SELECT auto_assign FROM roles WHERE name = 'Boss'").get().auto_assign, 0, 'a powerful role is not handed to new members');
-  assert.equal(db.prepare("SELECT default_role_id FROM channels WHERE name = 'hall'").get().default_role_id, null, 'nor to everyone who joins a channel');
-  assert.ok(db.prepare("SELECT default_role_id FROM channels WHERE name = 'side'").get().default_role_id, 'a harmless default role is kept');
+  const given = (name) => db.prepare("SELECT permission FROM channel_access WHERE channel_id = (SELECT id FROM channels WHERE name = ?) AND allowed = 1 AND role_id IS NULL AND user_id IS NULL").all(name).map((x) => x.permission);
+  assert.deepEqual(given('hall'), [], 'nor to everyone in a channel');
+  assert.deepEqual(given('side'), ['use_voice'], 'what a harmless default role gave, everyone there has');
   const menu = JSON.parse(db.prepare('SELECT data FROM role_menus').get().data).roles;
   const fun = db.prepare("SELECT id FROM roles WHERE name = 'Fun'").get().id;
   assert.deepEqual(menu, [{ roleId: fun, emoji: '🎉' }], 'only the harmless role is on the menu');
   for (const pattern of [/Admin role/, /Member was left as it is/, /Boss was not made the role new members get/, /#hall does not give/, /Picky was left off a role menu/]) {
     assert.ok(report.warnings.some((w) => pattern.test(w)), `${pattern} in ${report.warnings.join(' | ')}`);
   }
+  db.close();
+});
+test('what everyone may do travels, but never more than a new server gives them', async () => {
+  const { everyonePerms, setEveryonePerms } = require('../src/everyone');
+  const db = freshDb('everyone'), dst = dirs('everyone'), stock = everyonePerms(db);
+  const make = (more) => tpl.validateTemplate({ format: 'haven-server-template', version: tpl.VERSION, meta: { name: 'All' }, server: { settings: {} }, ...more });
+  const apply = (v, mode) => tpl.applyTemplate(db, v.template, { mode, actorId: null, uploadsDir: dst.uploads, themesDir: dst.themes });
+  const v = make({ everyone: ['use_voice', 'ban_user', 'administrator', 'nonsense'] });
+  assert.deepEqual(v.template.everyone, ['use_voice']);
+  assert.ok(v.warnings.some((w) => /Everyone/.test(w)));
+  await apply(v, 'merge');
+  assert.deepEqual(everyonePerms(db), stock, 'adding a template leaves it alone');
+  assert.deepEqual((await apply(v, 'replace')).updated.roles, ['Everyone']);
+  assert.deepEqual(everyonePerms(db), ['use_voice']);
+  // One from before Everyone: the role new members got said it.
+  const old = make({ roles: [{ ref: 'member', name: 'Member', level: 1, autoAssign: true, permissions: ['use_tts', 'ban_user'] }] });
+  assert.deepEqual(old.template.everyone, ['use_tts']);
+  assert.equal(make({}).template.everyone, null);
+  assert.deepEqual(make({ version: 1, everyone: ['use_tts'] }).template.everyone, ['use_tts']);
+  setEveryonePerms(db, ['use_voice', 'ban_user']);
+  const out = await tpl.exportTemplate(db, { uploadsDir: dst.uploads, themesDir: dst.themes });
+  assert.deepEqual(out.template.everyone, ['use_voice']);
+  assert.ok(out.warnings.some((w) => /ban_user from Everyone/.test(w)));
   db.close();
 });
 test('role menus are posted with the standard text, never text from the file', async () => {

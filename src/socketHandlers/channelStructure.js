@@ -1,9 +1,10 @@
 'use strict';
 
 const structure = require('../db/channelStructure');
-const { runSync, serializableSteps } = require('../db/transactionSteps');
+const { serializableSteps, transactionSteps } = require('../db/transactionSteps');
+const { setUpChannel, ownList } = require('../accessLists');
+const { syncSteps } = require('../channelMembership');
 const { roomCode, roomForSettings, updateRoomSettings, normalizeCategory, roomTopic } = require('../db/channelSettings');
-const { messageChannelMember } = require('../db/messageManagement');
 const { CHANNEL_NAME_RE, isInt } = require('./helpers');
 const createPermissions = require('./asyncPermissions');
 const { registerChannelManagement } = require('./channelManagement');
@@ -15,12 +16,12 @@ function expiry(data) {
   return Number.isNaN(hours) ? null : new Date(Date.now() + hours * 3600000).toISOString();
 }
 
-function* canReach(tx, actor, perms, room) {
-  return actor.isAdmin || (!!(yield messageChannelMember(tx, room.id, actor.id)) && (yield perms.roleGateAllows(actor.id, room)));
+function* canReach(actor, perms, room) {
+  return !(yield perms.openRefusal(actor, room.id));
 }
 
 module.exports = function registerChannelStructure(socket, ctx, on = socket.on.bind(socket)) {
-  const { io, db, broadcastChannelLists } = ctx;
+  const { db, broadcastChannelLists } = ctx;
   const pg = db.kind === 'postgres';
   const generateCode = pg ? ctx.generateChannelCode : ctx.generateUniqueSharedCode;
   const message = text => () => socket.emit('error-msg', text);
@@ -52,11 +53,10 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
         else socket.emit('error-msg', failure);
       };
       try {
-        // SQLite's action, including its best-effort defaults, stays in this
-        // socket turn. PostgreSQL retries conflicting hierarchy edits before
+        // SQLite's action stays in this socket turn. PostgreSQL retries conflicting hierarchy edits before
         // sending any events, including when two parents trade places.
         if (pg) return serializableSteps(db, work).then(deliver).catch(failed);
-        const result = deliver(runSync(work(db)));
+        const result = deliver(transactionSteps(db, work));
         return result?.catch ? result.catch(failed) : result;
       } catch (err) { failed(err); }
     });
@@ -72,13 +72,11 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     if (!CHANNEL_NAME_RE.test(name)) return message('Channel name contains invalid characters');
 
     const isPrivate = data.isPrivate ? 1 : 0;
-    const addAll = !!data.addAllMembers && !isPrivate && (actor.isAdmin ||
-      (yield perms.userHasPermission(actor.id, 'invite_users')) || (yield perms.userHasPermission(actor.id, 'manage_server')));
     const expiresAt = expiry(data);
     const isCalendar = data.isCalendar ? 1 : 0;
     const isForum = data.isForum && !isCalendar ? 1 : 0;
     const { id, code } = yield* structure.insertChannel(tx, {
-      name, created_by: actor.id, is_private: isPrivate, expires_at: expiresAt, is_forum: isForum, is_calendar: isCalendar,
+      name, created_by: actor.id, expires_at: expiresAt, is_forum: isForum, is_calendar: isCalendar,
     }, generateCode);
 
     const extras = {};
@@ -90,21 +88,20 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
         : ctx.enforceAutomod(topic, { surface: 'channel', channelId: id });
       if (!refusal) extras.topic = topic;
     }
-    if (data.readOnly) extras.read_only = 1;
     if (data.announcement) extras.notification_type = 'announcement';
     if (isInt(data.slowMode) && data.slowMode > 0) extras.slow_mode_interval = Math.min(3600, data.slowMode);
     if (data.mediaEnabled === false) extras.media_enabled = 0;
     if (data.voiceEnabled === false) extras.voice_enabled = 0;
     if (Object.keys(extras).length) yield updateRoomSettings(tx, id, extras);
-    const added = yield* structure.addCreatorAndMembers(tx, id, actor.id, addAll);
-    yield* structure.assignCreatorRole(tx, actor.id, id);
+    yield* structure.markWelcome(tx, id);
+    const members = yield* setUpChannel(tx, id, { isPrivate, readOnly: !!data.readOnly, creatorId: actor.id });
 
     const audit = { actor, action: 'channel_create', target_type: 'channel', target_id: id, target_name: name,
       details: { code, isPrivate: !!isPrivate, expiresAt } };
     if (pg) yield writeAudit(tx, audit, { inTransaction: true });
     // The client renders this stub until the enriched list delivers the
     // channel-specific permissions and the rest of the creation options.
-    const channel = { id, name, code, display_code: code, created_by: actor.id, topic: '', is_dm: 0,
+    const channel = { id, name, code, created_by: actor.id, topic: '', is_dm: 0,
       is_private: isPrivate, expires_at: expiresAt, is_forum: isForum, is_calendar: isCalendar };
     return () => {
       if (pg && refusal) {
@@ -112,16 +109,10 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
         socket.emit('error-msg', refusal);
       }
       socket.join('channel:' + code);
+      ctx.follow?.(members);
       socket.emit('channel-created', channel);
       broadcastChannelLists();
       if (!pg) ctx.logAudit?.(audit);
-      if (addAll) {
-        for (const peer of io.sockets.sockets.values()) {
-          if (!peer.user || peer.user.isBot || peer.user.id === actor.id || (pg && !added.has(peer.user.id))) continue;
-          peer.join('channel:' + code);
-          peer.emit('channel-created', channel);
-        }
-      }
     };
   });
 
@@ -129,7 +120,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     const parentCode = roomCode(data.parentCode);
     if (!parentCode) return;
     const parent = yield roomForSettings(tx, parentCode);
-    if (!parent || !(yield* canReach(tx, actor, perms, parent))) return message('Parent channel not found');
+    if (!parent || !(yield* canReach(actor, perms, parent))) return message('Parent channel not found');
     if (!actor.isAdmin && !(yield perms.userHasPermission(actor.id, 'manage_sub_channels', parent.id))) {
       return message("You don't have permission to create sub-channels");
     }
@@ -143,30 +134,28 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     const position = yield* structure.nextPosition(tx, parent.id);
     const category = yield normalizeCategory(tx, data.category);
     const { id } = yield* structure.insertChannel(tx, {
-      name, created_by: actor.id, parent_channel_id: parent.id, position, is_private: isPrivate, expires_at: expiresAt, category,
+      name, created_by: actor.id, parent_channel_id: parent.id, position, expires_at: expiresAt, category,
     }, generateCode);
-    yield* structure.inheritMembers(tx, parent.id, id, actor.id, isPrivate);
-    yield* structure.assignCreatorRole(tx, actor.id, id);
+    const members = yield* setUpChannel(tx, id, { isPrivate, creatorId: actor.id });
     const audit = { actor, action: 'channel_create', target_type: 'channel', target_id: id, target_name: name,
       details: { parent: parent.name, isPrivate: !!isPrivate, temporary: !!expiresAt } };
     if (pg) yield writeAudit(tx, audit, { inTransaction: true });
     else ctx.logAudit?.(audit);
-    yield* structure.inheritRoleAccess(tx, parent.id, id);
-    return () => broadcastChannelLists();
+    return () => { ctx.follow?.(members); broadcastChannelLists(); };
   });
 
   action('move-channel', 'Failed to move channel', function* (tx, actor, perms, data) {
     const code = roomCode(data.code);
     if (!code || !['up', 'down'].includes(data.direction)) return;
     const channel = yield roomForSettings(tx, code);
-    if (!channel) return;
+    if (!channel || !(yield* canReach(actor, perms, channel))) return;
     const parent = channel.parent_channel_id;
     if (!actor.isAdmin && !(parent && (yield perms.userHasPermission(actor.id, 'manage_sub_channels', parent))) &&
         !(yield perms.userHasPermission(actor.id, 'create_channel', parent || null))) {
       return message("You don't have permission to reorder channels");
     }
     // The preview applies the same room visibility checks as its bulk reorder.
-    const canMove = pg && !actor.isAdmin ? room => canReach(tx, actor, perms, room) : null;
+    const canMove = pg && !actor.isAdmin ? room => canReach(actor, perms, room) : null;
     const result = yield* structure.moveSibling(tx, channel, data.direction, canMove);
     if (result === 'denied') return message("You don't have permission to reorder channels");
     if (result === 'reload') return () => socket.emit('get-channels');
@@ -179,7 +168,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     const parentCode = roomCode(data.newParentCode);
     const rooms = yield structure.reparentRooms(tx, code, parentCode);
     const channel = rooms.find(ch => ch.code === code);
-    if (!channel || (pg && !(yield* canReach(tx, actor, perms, channel)))) return message('Channel not found');
+    if (!channel || !(yield* canReach(actor, perms, channel))) return message('Channel not found');
     const previous = channel.parent_channel_id;
     const promoting = data.newParentCode == null;
     if ((promoting || !previous) && !actor.isAdmin && !(yield perms.userHasPermission(actor.id, 'create_channel'))) {
@@ -189,10 +178,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     // parent also hands deletion rights to its managers.
     function* manages(parentId) {
       if (!parentId || actor.isAdmin) return true;
-      if (pg && parentId === previous) {
-        const source = yield tx.prepare('SELECT id, role_gate FROM channels WHERE id = ? AND is_dm = 0').get(parentId);
-        if (!source || !(yield* canReach(tx, actor, perms, source))) return false;
-      }
+      if (parentId === previous && !(yield* canReach(actor, perms, { id: parentId }))) return false;
       return yield perms.userHasPermission(actor.id, 'manage_sub_channels', parentId);
     }
     let parent = null;
@@ -202,7 +188,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     } else {
       if (!parentCode) return;
       parent = rooms.find(ch => ch.code === parentCode);
-      if (!parent || (pg && !(yield* canReach(tx, actor, perms, parent)))) return message('Target parent not found');
+      if (!parent || !(yield* canReach(actor, perms, parent))) return message('Target parent not found');
       if (parent.parent_channel_id) return message('Cannot nest channels more than one level deep');
       if (channel.id === parent.id) return message('Cannot move a channel under itself');
       if (yield tx.prepare('SELECT 1 FROM channels WHERE parent_channel_id = ? LIMIT 1').get(channel.id)) {
@@ -216,8 +202,12 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     }
     const parentId = parent?.id ?? null;
     const position = yield* structure.nextPosition(tx, parentId);
+    // It keeps the permissions it had, so moving it opens it to nobody.
+    yield* ownList(tx, channel.id);
     yield updateRoomSettings(tx, channel.id, { parent_channel_id: parentId, position, category: null });
+    const members = yield* syncSteps(tx, { channelId: channel.id });
     return () => {
+      ctx.follow?.(members);
       broadcastChannelLists();
       socket.emit('error-msg', parent ? `"${channel.name}" moved under "${parent.name}"` : `"${channel.name}" promoted to top-level channel`);
     };
@@ -244,7 +234,7 @@ module.exports = function registerChannelStructure(socket, ctx, on = socket.on.b
     const channel = yield roomForSettings(tx, code);
     if (!channel || channel.parent_channel_id != null) return message('Channel not found or is a sub-channel');
     if (!actor.isAdmin && (!(yield perms.userHasPermission(actor.id, 'manage_channel_settings', channel.id)) ||
-        !(yield* canReach(tx, actor, perms, channel)))) {
+        !(yield* canReach(actor, perms, channel)))) {
       return message("You don't have permission to change AFK settings");
     }
     if (subCode && subCode !== '__leave__') {

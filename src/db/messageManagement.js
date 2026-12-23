@@ -37,14 +37,6 @@ function messageAuthor(db, userId) {
   return db.prepare('SELECT COALESCE(display_name, username) AS name FROM users WHERE id = ?').get(userId);
 }
 
-function ownDeleteOverride(db, userId, channelIds) {
-  const marks = channelIds.map(() => '?').join(',');
-  return db.prepare(`
-    SELECT allowed FROM user_role_perms WHERE user_id = ? AND permission = 'delete_own_messages'
-      AND (channel_id IS NULL OR channel_id IN (${marks})) ORDER BY allowed ASC LIMIT 1
-  `).get(userId, ...channelIds);
-}
-
 function deleteMessage(db, messageId) {
   return db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
 }
@@ -108,5 +100,5 @@ function formatPins(pins) {
 
 module.exports = {
   messageChannel, messageChannelMember, messageForAction, messageAuthor,
-  ownDeleteOverride, deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt, setProtection, listPins, formatPins,
+  deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt, setProtection, listPins, formatPins,
 };

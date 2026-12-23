@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { io } = require('socket.io-client');
+const joinChannel = require('./joinChannel');
 
 const PORT = 3443;
 const BASE = `http://localhost:${PORT}`;
@@ -76,7 +77,7 @@ test('an admin can kick a member who has gone offline', async () => {
   // Bob joins, shows up, then leaves the building.
   const B = await connect(bob.token);
   const seen = next(A, 'online-users', (d) => d && d.channelCode === code && d.users.some((u) => u.username === 'bob'));
-  B.emit('join-channel', { code });
+  joinChannel(A, B, code);
   await wait(300);
   B.emit('enter-channel', { code });
   const online = await seen;

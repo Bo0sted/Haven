@@ -1362,7 +1362,7 @@ _showVoiceUserMenu(anchorEl, userId, username) {
   const isMuted = savedVol === 0;
   const isDeafened = this.voice ? this.voice.isUserDeafened(userId) : false;
   // Show voice kick for admins and mods with kick_user permission
-  const canKick = this._hasPerm('kick_user');
+  const canKick = this._hasPermHere('kick_user', this.voice?.currentChannel);
   // Check if user is streaming and has a hidden tile we can restore
   const streams = this._streamInfo || [];
   const isStreaming = streams.some(s => s.sharerId === userId)

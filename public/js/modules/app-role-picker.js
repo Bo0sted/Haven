@@ -54,12 +54,11 @@ async _openRolePicker(userId, name, anchor = null) {
   const [all, who] = await Promise.all([this._roleAsk('get-roles'), this._roleAsk('get-user-roles', { userId })]);
   if (all.error || who.error) { this._showToast(all.error || who.error, 'error'); return; }
   if (!who.canEdit) { this._showToast(t('roles_window.person_locked'), 'error'); return; }
-  const esc = (s) => this._escapeHtml(String(s)), held = new Set(who.roles.filter(r => r.channel_id == null).map(r => r.id));
-  const roles = all.roles.filter(r => r.scope !== 'channel' || held.has(r.id));
+  const esc = (s) => this._escapeHtml(String(s)), held = new Set(who.roles.map(r => r.id));
   const box = this._openSearchList({
     anchor, title: t('roles_window.roles_for', { name: `<b>${esc(name)}</b>` }), placeholder: t('roles_window.search_roles'), empty: t('roles_window.no_role_matches'),
     footer: this._hasGlobalPerm('manage_roles') ? `<button type="button" class="rm-picker-all">⚙️ ${t('roles_window.edit_roles_themselves')}</button>` : '',
-    rows: (q) => roles.filter(r => r.name.toLowerCase().includes(q)).map(r => {
+    rows: (q) => all.roles.filter(r => r.name.toLowerCase().includes(q)).map(r => {
       const can = this._canChangeRole(r, held.has(r.id));
       return `<label class="rm-pick-role${can ? '' : ' is-off'}" ${can ? '' : `title="${esc(t('roles_window.not_yours_to_give'))}"`}><span class="rm-dot" style="background:${this._roleFill(r, '#aaa')}"></span>
         <span class="rm-label">${esc(r.name)}</span>${can ? '' : '<span>🔒</span>'}<input type="checkbox" value="${r.id}" ${held.has(r.id) ? 'checked' : ''} ${can ? '' : 'disabled'}></label>`;

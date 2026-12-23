@@ -8,6 +8,8 @@ const jwt = require('jsonwebtoken');
 const { parseBlockedNames, blockedWordIn, REFUSAL } = require('../../blockedNames');
 const { lockAccountNames } = require('../userProfiles');
 const { seedJoinBaseline } = require('../readPositions');
+const { startSteps } = require('../../channelMembership');
+const { runAsync } = require('../transactionSteps');
 
 const unavailable = { error: 'Registration could not be completed: invalid username', code: 'username_unavailable' };
 function refuse(status, body) { throw Object.assign(new Error(body.error), { status, body }); }
@@ -26,7 +28,7 @@ async function gates(db, input, verifiedSecret) {
   if (settings.registration_token_enabled === 'true') {
     if (settings.invites_bypass_registration_token === 'true' && input.inviteCode) {
       invite = await db.prepare(`SELECT *, (expires_at IS NOT NULL AND expires_at <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')) AS is_expired
-        FROM invite_codes WHERE code = ?${db._transactionClient ? ' FOR UPDATE' : ''}`).get(input.inviteCode);
+        FROM invite_codes WHERE code = ? AND COALESCE(old_code, 0) = 0${db._transactionClient ? ' FOR UPDATE' : ''}`).get(input.inviteCode);
       if (!invite) refuse(403, { error: 'Invalid invite link.' });
       if (!invite.enabled) refuse(403, { error: 'This invite link has been disabled.' });
       if (invite.is_expired) refuse(403, { error: 'This invite link has expired.' });
@@ -63,15 +65,11 @@ async function grantAdminRole(tx, userId) {
 async function provision(tx, userId, username) {
   // Nothing posted before they arrived is unread for them (src/auth.js).
   await seedJoinBaseline(tx, userId);
-  const roles = await tx.prepare("SELECT id, link_channel_access FROM roles WHERE auto_assign = 1 AND scope = 'server'").all();
+  const roles = await tx.prepare("SELECT id FROM roles WHERE auto_assign = 1 AND scope = 'server'").all();
   for (const role of roles) {
     await tx.prepare('INSERT INTO user_roles (user_id, role_id, channel_id, granted_by) VALUES (?, ?, NULL, NULL) ON CONFLICT DO NOTHING').run(userId, role.id);
-    if (role.link_channel_access) {
-      await tx.prepare(`INSERT INTO channel_members (channel_id, user_id)
-        SELECT channel_id, ? FROM role_channel_access WHERE role_id = ? AND grant_on_promote = 1
-        ON CONFLICT DO NOTHING`).run(userId, role.id);
-    }
   }
+  await runAsync(startSteps(tx, userId));
   const row = await tx.prepare("SELECT value FROM server_settings WHERE key = 'welcome_message'").get();
   const template = row && typeof row.value === 'string' ? row.value.trim() : '';
   const events = [];

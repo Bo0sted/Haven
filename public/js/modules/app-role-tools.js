@@ -1,4 +1,4 @@
-// Channel templates, role-gated channels, per-role upload caps and self-assign
+// Channel templates, per-role upload caps and self-assign
 // role menus. Everything here hangs off existing surfaces: the Create Channel section, Channel Functions,
 // and the message list.
 export default {
@@ -33,67 +33,15 @@ export default {
   },
 
   // ═══════════════════════════════════════════════════════
-  // ROLE GATE (who may open a channel, on top of membership)
-  // ═══════════════════════════════════════════════════════
-  _roleGateOf(ch) {
-    try {
-      const g = typeof ch?.role_gate === 'string' ? JSON.parse(ch.role_gate) : ch?.role_gate;
-      return g && Array.isArray(g.roles) && g.roles.length ? { mode: g.mode === 'all' ? 'all' : 'any', roles: g.roles.map(Number) } : null;
-    } catch { return null; }
-  },
-
-  _openRoleGateModal(code) {
-    const ch = this.channels.find(c => c.code === code);
-    if (!ch) return;
-    const gate = this._roleGateOf(ch);
-    const chosen = new Set(gate ? gate.roles : []);
-    const mode = gate ? gate.mode : 'any';
-    this._roleEmit('get-roles', {}, (res) => {
-      const roles = (res.roles || []).filter(r => r.scope !== 'channel');
-      const body = `<p class="settings-hint">${t('channel_functions.role_gate_hint')}</p>
-        <div class="rg-mode">
-          <label class="toggle-row"><span>${t('channel_functions.role_gate_any')}</span><input type="radio" name="rg-mode" value="any" ${mode === 'any' ? 'checked' : ''}></label>
-          <label class="toggle-row"><span>${t('channel_functions.role_gate_all')}</span><input type="radio" name="rg-mode" value="all" ${mode === 'all' ? 'checked' : ''}></label>
-        </div>
-        <div class="rg-roles">${roles.length ? roles.map(r => `
-          <label class="toggle-row">
-            <span><span class="role-color-dot" style="background:${this._roleFill(r, '#aaa')}"></span> ${this._escapeHtml(r.name)} <span class="muted-text">Lv.${r.level}</span></span>
-            <input type="checkbox" class="rg-role" value="${r.id}" ${chosen.has(r.id) ? 'checked' : ''}>
-          </label>`).join('') : `<p class="muted-text">${t('settings.admin.roles_no_custom')}</p>`}</div>
-        <small class="settings-hint">${t('channel_functions.role_gate_clear_hint')}</small>`;
-      this._openToolModal({
-        title: `${t('channel_functions.role_gate')} · #${this._escapeHtml(ch.name)}`, body,
-        confirmText: t('settings.admin.roles_save'),
-        onConfirm: (ov) => {
-          const picked = [...ov.querySelectorAll('.rg-role:checked')].map(i => parseInt(i.value, 10));
-          const m = ov.querySelector('input[name="rg-mode"]:checked')?.value || 'any';
-          this.socket.emit('set-channel-role-gate', { code, mode: m, roles: picked }, (r) => {
-            if (r?.error) return this._showToast(r.error, 'error');
-            ch.role_gate = r.roleGate ? JSON.stringify(r.roleGate) : null;
-            this._updateChannelFunctionsPanel?.(ch);
-            this._showToast(t('channel_functions.role_gate_saved'), 'success');
-          });
-        }
-      });
-    });
-  },
-
-  _roleGateBadge(ch) {
-    const gate = this._roleGateOf(ch);
-    if (!gate) return { on: false, text: t('channel_functions.off') };
-    return { on: true, text: t(gate.mode === 'all' ? 'channel_functions.role_gate_badge_all' : 'channel_functions.role_gate_badge_any', { count: gate.roles.length }) };
-  },
-
-  // ═══════════════════════════════════════════════════════
   // CHANNEL TEMPLATES
   // ═══════════════════════════════════════════════════════
   _builtinChannelTemplates() {
     return [
       { key: 'chat', emoji: '💬', fields: {} },
-      { key: 'announcements', emoji: '📢', fields: { readOnly: true, announcement: true, addAllMembers: true } },
+      { key: 'announcements', emoji: '📢', fields: { readOnly: true, announcement: true } },
       { key: 'forum', emoji: '🗂️', fields: { isForum: true } },
       { key: 'team', emoji: '🔒', fields: { isPrivate: true } },
-      { key: 'event', emoji: '🎉', fields: { temporary: true, duration: 24, addAllMembers: true } },
+      { key: 'event', emoji: '🎉', fields: { temporary: true, duration: 24 } },
       { key: 'slow', emoji: '🐢', fields: { slowMode: 30 } },
       { key: 'text_only', emoji: '📝', fields: { voiceEnabled: false } },
     ];
@@ -136,7 +84,6 @@ export default {
     set('new-channel-private', f.isPrivate);
     set('new-channel-temporary', f.temporary);
     set('new-channel-forum', f.isForum);
-    set('new-channel-add-all', f.addAllMembers && !f.isPrivate);
     this._fillChannelMoreOptions(f);
     const dur = document.getElementById('new-channel-duration');
     if (dur && f.duration) dur.value = f.duration;
@@ -244,7 +191,7 @@ export default {
       return null;
     };
     const build = (menu) => this._roleEmit('get-roles', {}, (res) => {
-      const roles = (res.roles || []).filter(r => r.scope !== 'channel');
+      const roles = res.roles || [];
       const chans = this.channels.filter(c => !c.is_dm);
       if (!roles.length) { this._showToast(t('settings.admin.roles_no_custom'), 'error'); return; }
       const saved = new Map(((menu && menu.roles) || []).map(r => [Number(r.roleId), r.emoji]));

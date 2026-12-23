@@ -33,6 +33,8 @@ module.exports = function register(socket, ctx) {
     const why = refuse(userId);
     if (why) return cb({ error: why });
     if (!permPanel.mayHandOut()(perm)) return cb({ error: 'You can only hand out permissions you have yourself' });
+    const clash = data.allowed && permPanel.exceptionRefusal(userId, perm);
+    if (clash) return cb({ error: clash });
     if (perm === 'administrator' && data.allowed) {
       const who = db.prepare('SELECT is_bot, is_guest FROM users WHERE id = ?').get(userId);
       if (who.is_bot || who.is_guest) return cb({ error: 'A bot or a guest cannot be an administrator' });

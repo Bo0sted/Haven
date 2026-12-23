@@ -12,9 +12,7 @@ module.exports = function register(socket, ctx) {
   const isMember = (channelId) => {
     if (socket.user.isAdmin) return true;
     try {
-      if (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channelId, socket.user.id)) return false;
-      const gate = db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channelId);
-      return !!(gate && ctx.roleGateAllows(socket.user.id, gate));
+      return !ctx.memberRefusal(socket.user, channelId);
     } catch (err) {
       console.warn('[forum-unread] access check failed:', err.message);
       return false;

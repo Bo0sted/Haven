@@ -36,10 +36,8 @@ const {
 const {
   createTempChannelDeleteCallback,
   generateUniqueChannelCode,
-  persistChannelCodeRotation,
-  rotateLiveChannelState,
   schedulePendingVoiceLeave
-} = require('../channelRotation');
+} = require('../channelRuntime');
 const {
   disconnectBotVoiceSocket,
   disconnectDuplicateBotSockets,
@@ -85,6 +83,7 @@ const registerBotAccounts = require('./botAccounts');
 const registerNameColor = require('./nameColor');
 const registerModCases = require('./modCases');
 const registerPermExceptions = require('./permExceptions');
+const registerChannelPermissions = require('./channelPermissions');
 const modCases = require('../modCases');
 const { quietRecipients, pingedRecipients, defaultQuietRecipients } = require('../pushMutes');
 const registerForumUnread = require('./forumUnread');
@@ -106,7 +105,6 @@ const registerMessageStats = require('./messageStats');
 const { createMessageLog } = require('../messageLog');
 const { createAuditEvents } = require('../auditEvents');
 const createLiveAccess = require('./liveAccess');
-const { administratorIds } = require('../administrators');
 const { createMemberView } = require('../memberView');
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').toLowerCase();
 
@@ -154,9 +152,9 @@ function setupSocketHandlers(io, db, opts = {}) {
 
   // ── Permission helpers (shared across all connections) ───
   const {
-    getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator,
+    getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator, isDenied, neutral, openRefusal, memberRefusal,
     userHasPermission, getUserPermissions, getUserGlobalPermissions, getUserRoles, getUserHighestRole, getUserAllRoles,
-    parseRoleGate, roleGateAllows, getUserUploadMb, syncRoleGateMemberships
+    roleGateAllows, getUserUploadMb
   } = createPermissions(db);
 
   // Bot accounts that follow the audit log live (src/auditStream.js).
@@ -164,7 +162,7 @@ function setupSocketHandlers(io, db, opts = {}) {
   // And to the Events channel, when the admin picked one (src/auditEvents.js).
   const auditEvents = createAuditEvents({ db, io, getUserHighestRole });
   // And that hear of deleted and edited messages (src/messageLog.js).
-  const messageLog = createMessageLog({ db, userHasPermission, roleGateAllows, onLost: checkBotAuditStream });
+  const messageLog = createMessageLog({ db, userHasPermission, memberRefusal, onLost: checkBotAuditStream });
 
   // A bot with "Stream audit log events" on that no longer has View Audit
   // Logs has the switch turned off at once and is dropped from both streams.
@@ -186,15 +184,9 @@ function setupSocketHandlers(io, db, opts = {}) {
     }
   }
 
-  const { getEnrichedChannels, getEnrichedChannelsAsync } = createChannelLists({
-    db, userHasPermission, roleGateAllows, getUserEffectiveLevel
-  });
+  const { getEnrichedChannels, getEnrichedChannelsAsync } = createChannelLists({ db, userHasPermission });
   // Who may see the people in a channel (#5931).
-  const memberView = createMemberView({ db, userHasPermission, roleGateAllows });
-
-  // Required roles are membership (#5649): settle every gated channel once
-  // at start-up, so an update or a migration leaves nobody half in.
-  try { syncRoleGateMemberships(); } catch (err) { console.error('role gate membership sync failed:', err.message); }
+  const memberView = createMemberView({ db, userHasPermission });
 
   // ── Shared state Maps ───────────────────────────────────
   const channelUsers        = new Map(); // code → Map<userId, { id, username, socketId, avatar?, avatar_shape? }>
@@ -266,8 +258,8 @@ function setupSocketHandlers(io, db, opts = {}) {
   const settingEffects = createSettingEffects({ io, automod, channelUsers, emitOnlineUsers, onReferrerPolicyChange, logAudit });
   // Live pushes to people whose roles or role permissions changed.
   const roleRefresh = createRoleRefresh({
-    io, db, state, userHasPermission, isOwner, isAdministrator, getUserEffectiveLevel, getUserPermissions, getUserGlobalPermissions,
-    getUserRoles, roleGateAllows, syncRoleGateMemberships, emitOnlineUsers, getEnrichedChannels, onRolesChanged: checkBotAuditStream,
+    io, db, state, isOwner, isAdministrator, getUserEffectiveLevel, getUserPermissions, getUserGlobalPermissions,
+    getUserRoles, emitOnlineUsers, getEnrichedChannels, onRolesChanged: checkBotAuditStream,
     cutOff: (...args) => liveAccess.cutOff(...args)
   });
 
@@ -776,14 +768,11 @@ function setupSocketHandlers(io, db, opts = {}) {
 
   // The channels a user belongs to, for the voice counts sent on request:
   // members only, for the same reason broadcastVoiceUsers sends to members.
-  // Through each channel's role gate too: a membership row alone (joining
-  // with the server code adds gated channels) does not open a gated room.
   function voiceCodesVisibleTo(userId) {
     const rows = db.prepare(
-      'SELECT c.id, c.code, c.is_dm, c.role_gate FROM channels c JOIN channel_members cm ON cm.channel_id = c.id WHERE cm.user_id = ?'
+      'SELECT c.code FROM channels c JOIN channel_members cm ON cm.channel_id = c.id WHERE cm.user_id = ?'
     ).all(userId);
-    const admin = isAdministrator(userId);
-    return new Set(rows.filter(r => admin || r.is_dm || roleGateAllows(userId, r)).map(r => r.code));
+    return new Set(rows.map(r => r.code));
   }
 
   // ── broadcastVoiceUsers ─────────────────────────────────
@@ -792,13 +781,11 @@ function setupSocketHandlers(io, db, opts = {}) {
     // Room membership just changed, so who is "listening to" the active track
     // changed with it: someone who joined mid-song should pick it up.
     syncMusicActivity(code);
-    const channel = db.prepare('SELECT id FROM channels WHERE code = ?').get(code);
-    const channelId = channel ? channel.id : null;
     const room = voiceUsers.get(code);
     const users = room
       ? Array.from(room.values()).map(u => {
-          const role = getUserHighestRole(u.id, channelId);
-          const roles = getUserAllRoles(u.id, channelId);
+          const role = getUserHighestRole(u.id);
+          const roles = getUserAllRoles(u.id);
           return {
             id: u.id, username: u.username,
             roleColor: role ? role.color : null,
@@ -964,22 +951,16 @@ function setupSocketHandlers(io, db, opts = {}) {
       statusRows.forEach(r => { statusMap[r.id] = { status: r.status || 'online', statusText: r.status_text || '', avatar: r.avatar || null, avatarShape: r.avatar_shape || 'circle', border: r.border || null, borderTransform: parseBorderTransform(r.border_transform), animateProfile: r.animate_profile || 'trigger', isGuest: !!r.is_guest, bot: !!r.is_bot, birthday: r.birthday || null }; });
     } catch { /* runs on every presence change; members then show default status and avatar */ }
 
-    const channel = db.prepare('SELECT id, role_gate, is_dm FROM channels WHERE code = ?').get(code);
+    const channel = db.prepare('SELECT id, is_dm FROM channels WHERE code = ?').get(code);
     const roles = new Map();
     const roleOf = (id) => {
-      if (!roles.has(id)) roles.set(id, getUserHighestRole(id, channel ? channel.id : null));
+      if (!roles.has(id)) roles.set(id, getUserHighestRole(id));
       return roles.get(id);
     };
-    // A channel's required roles (#5703): someone added by hand keeps their
-    // membership when they lack the roles, but the channel is hidden from
-    // them, so they are not listed in it either. Admins always pass.
-    const gated = !!(channel && !channel.is_dm && parseRoleGate(channel.role_gate));
-    const adminIds = gated ? administratorIds(db) : null;
-    const passesGate = (id) => !gated || adminIds.has(id) || roleGateAllows(id, channel);
     const memberIds = new Set();
     if (channel) {
       const rows = db.prepare('SELECT user_id FROM channel_members WHERE channel_id = ?').all(channel.id);
-      rows.forEach(r => { if (passesGate(r.user_id)) memberIds.add(r.user_id); });
+      rows.forEach(r => memberIds.add(r.user_id));
     }
 
     let users;
@@ -1406,9 +1387,8 @@ function setupSocketHandlers(io, db, opts = {}) {
       const only = Array.isArray(pushOpts.onlyUserIds) ? new Set(pushOpts.onlyUserIds) : null;
       // A push carries the sender, the channel and the start of the message,
       // so it goes only to people who could open the channel and read it. A
-      // membership row is not enough: a ban leaves it in place, and so does
-      // a required role the person does not hold.
-      const canRead = pushReaders(db, channelId, roleGateAllows);
+      // membership row is not enough: a ban leaves it in place.
+      const canRead = pushReaders(db, channelId);
       const subs = db.prepare(`
         SELECT ps.endpoint, ps.p256dh, ps.auth, ps.user_id, ps.scope
         FROM push_subscriptions ps
@@ -1985,54 +1965,9 @@ function setupSocketHandlers(io, db, opts = {}) {
     }
   }, 60 * 1000);
 
-  // Someone removed from a private channel still knows its code, and a code
-  // is enough to join. So removal rotates the code of the private channel
-  // and of its private sub-channels; members still inside are sent the new
-  // one by the rotation broadcast, and the removed person, already out of
-  // the room, is not. Call it after their memberships and rooms are gone.
-  function rotatePrivateCodesAfterRemoval(channelId) {
-    const rows = db.prepare(`
-      SELECT id, code FROM channels
-      WHERE (id = ? OR parent_channel_id = ?) AND is_dm = 0
-        AND (is_private = 1 OR code_visibility = 'private')
-    `).all(channelId, channelId);
-    for (const ch of rows) {
-      try { rotateChannelCode(ch.id, ch.code); } catch (err) { console.error('Code rotation after removal failed:', err.message); }
-    }
-    if (rows.length) broadcastChannelLists();
+  function generateUniqueSharedCode() {
+    return generateUniqueChannelCode(db, generateChannelCode);
   }
-
-  function rotateChannelCode(channelId, oldCode) {
-    const newCode = generateUniqueSharedCode(oldCode);
-    if (persistChannelCodeRotation(db, channelId, oldCode, newCode)) automod.invalidate();
-    rotateLiveChannelState(io, state, channelId, oldCode, newCode);
-    return newCode;
-  }
-
-  function generateUniqueSharedCode(excludeCode = null) {
-    return generateUniqueChannelCode(db, generateChannelCode, excludeCode);
-  }
-
-  // Channel code rotation (every 30s)
-  setInterval(() => {
-    try {
-      const dynamicChannels = db.prepare(
-        "SELECT * FROM channels WHERE code_mode = 'dynamic' AND code_rotation_type = 'time' AND is_dm = 0"
-      ).all();
-      const now = Date.now();
-      for (const ch of dynamicChannels) {
-        const lastRotated = new Date(ch.code_last_rotated + 'Z').getTime();
-        const intervalMs = (ch.code_rotation_interval || 60) * 60 * 1000;
-        if (now - lastRotated >= intervalMs) {
-          const oldCode = ch.code;
-          const newCode = rotateChannelCode(ch.id, oldCode);
-          console.log(`🔄 Auto-rotated code for channel "${ch.name}": ${oldCode} → ${newCode}`);
-        }
-      }
-    } catch (err) {
-      console.error('Channel code rotation error:', err);
-    }
-  }, 30 * 1000);
 
   // ══════════════════════════════════════════════════════════
   // SOCKET.IO MIDDLEWARE
@@ -2809,15 +2744,15 @@ function setupSocketHandlers(io, db, opts = {}) {
     const ctx = {
       io, db, state,
       // Permissions
-      getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator,
+      getChannelRoleChain, getUserEffectiveLevel, isOwner, isAdministrator, isDenied, neutral, openRefusal, memberRefusal,
       userHasPermission, getUserPermissions, getUserGlobalPermissions, getUserRoles, getUserHighestRole, getUserAllRoles,
-      parseRoleGate, roleGateAllows, getUserUploadMb, syncRoleGateMemberships,
+      roleGateAllows, getUserUploadMb,
       // Broadcast helpers
       broadcastChannelLists, broadcastVoiceUsers, voiceCodesVisibleTo, emitOnlineUsers, emitDmPresence, resetPresenceSync,
       dropRelayUser, closeRelaySources,
       getEnrichedChannels, getEnrichedChannelsAsync, handleVoiceLeave, pruneStaleVoiceUsers,
       liveAccess,
-      broadcastStreamInfo, touchVoiceActivity, rotateChannelCode, rotatePrivateCodesAfterRemoval,
+      broadcastStreamInfo, touchVoiceActivity,
       // Push / webhooks
       sendPushNotifications, fireWebhookCallbacks, fireWebhookEvent, deliverBotInteraction, dmCalls,
       // Ferry (Discord bridge)
@@ -2846,7 +2781,7 @@ function setupSocketHandlers(io, db, opts = {}) {
       // Idle-online oversight (flag accounts sitting connected + green + silent)
       getIdleOnlineUsers,
       onReferrerPolicyChange,
-      settingEffects, roleRefresh,
+      settingEffects, roleRefresh, follow: roleRefresh.follow,
       // Per-member upload storage totals (#5521)
       getUploadUsage, botAudioManager, listUserSessions,
       // Ban-filtered channel roster used by @mention autocomplete
@@ -2870,6 +2805,7 @@ function setupSocketHandlers(io, db, opts = {}) {
     registerModeration(socket, ctx);
     registerRoles(socket, ctx);
     registerPermExceptions(socket, ctx);
+    registerChannelPermissions(socket, ctx);
     registerAdmin(socket, ctx);
     registerFerry(socket, ctx);
     registerGroupE2E(socket, ctx);
@@ -3036,12 +2972,11 @@ function setupSocketHandlers(io, db, opts = {}) {
     if (!channel) return;
     for (const s of liveAccess.socketsOf(userId)) s.emit('kicked', { channelCode: channel.code, reason });
     removeChannelMember({ io, db, state, getEnrichedChannels, emitOnlineUsers, liveAccess }, channel, userId, { reason: 'You were kicked from this channel', toast: false });
-    rotatePrivateCodesAfterRemoval(channel.id);
   }
 
   // Handed back so server.js can mount the account-linking HTTP routes against
   // the same engine instance the socket layer is using.
-  return { kickFromChannel, activity, state, userHasPermission, isAdministrator, getUserEffectiveLevel, rotatePrivateCodesAfterRemoval, broadcastChannelLists, syncRoleGateMemberships, settingEffects, logAudit, roleGateAllows, refreshRoleHolders: roleRefresh.refreshRoleHolders, refreshEveryone: roleRefresh.refreshEveryone, sendPushNotifications, messageLog };
+  return { kickFromChannel, activity, state, userHasPermission, isAdministrator, getUserEffectiveLevel, broadcastChannelLists, settingEffects, logAudit, roleGateAllows, refreshRoleHolders: roleRefresh.refreshRoleHolders, refreshEveryone: roleRefresh.refreshEveryone, refreshAllMembers: roleRefresh.refreshAllMembers, follow: roleRefresh.follow, sendPushNotifications, messageLog };
 }
 
 module.exports = { setupSocketHandlers, sanitizeText, sanitizeSoundName, sanitizeBorderTransform, toReplyContext };

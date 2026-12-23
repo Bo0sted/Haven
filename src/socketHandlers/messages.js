@@ -20,10 +20,11 @@ const mediaGroup = require('../mediaGroup');
 const { sizeCeiling, sizeRefusal, isGroupEnvelope, isPairEnvelope, editNeedsOriginalImage } = require('../messageLimits');
 const { REPLY_CONTEXT_SELECT, insertMessage, getActiveMute, muteNotice, updateMessageContent } = require('../db/messagePosting');
 const { addReaction, removeReaction, reactionsForMessages, reactionsByMessage } = require('../db/messageReactions');
+const threadPosting = require('../threadPosting');
 const { threadParent, threadMessages, threadReplyContexts, insertThreadReply, threadSummaries,
         channelThreads, formatChannelThreads, formatThreadParent, formatThreadMessage } = require('../db/messageThreads');
 const { messageChannel, messageChannelMember, messageForAction, messageAuthor,
-        ownDeleteOverride, deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt,
+        deleteMessage, findPin, countPins, insertPin, deletePin, clearDestructAt,
         setProtection, listPins, formatPins } = require('../db/messageManagement');
 const { takeSilent } = require('../silentMessages');
 const botComponents = require('../botComponents');
@@ -44,6 +45,10 @@ module.exports = function register(socket, ctx) {
           sendPushNotifications, fireWebhookCallbacks, fireWebhookEvent, processSlashCommand,
           touchVoiceActivity, floodCheck, enforceAutomod, parseFerryTarget, ferryRelay, ferryRelayReply,
           logAudit, messageLog } = ctx;
+  // Uploading is a server-wide permission that a channel can take away. The
+  // upload itself does not say which channel it is for.
+  const NO_UPLOADS = 'You can\'t post files in this channel';
+  const uploadsTakenIn = (channelId, userId = socket.user.id) => userHasPermission(userId, 'upload_files') && !userHasPermission(userId, 'upload_files', channelId);
   const { slowModeTracker } = state;
   // Who deleted, for bots that hear of deletes (src/messageLog.js).
   const actingPerson = () => ({ id: socket.user.id, username: socket.user.username, displayName: socket.user.displayName });
@@ -78,8 +83,7 @@ module.exports = function register(socket, ctx) {
   // this; threads, polls and scheduled messages skipped it.
   function pingSafe(content, userId, channelId) {
     if (typeof content !== 'string' || !content.includes('@')) return content;
-    const u = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId);
-    if ((u && u.is_admin) || userHasPermission(userId, 'mention_everyone', channelId)) return content;
+    if (userHasPermission(userId, 'mention_everyone', channelId)) return content;
     const out = content.replace(/(?<![\w@])@(everyone|here)\b/gi, '@\u200B$1');
     return stripRoleMentions(out, db.prepare('SELECT name FROM roles').all().map(r => r.name));
   }
@@ -102,16 +106,11 @@ module.exports = function register(socket, ctx) {
 
   // In a DM only its members; elsewhere the admin, or someone the gate lets in.
   function canTouchChannel(channelId) {
-    const ch = db.prepare('SELECT is_dm FROM channels WHERE id = ?').get(channelId);
-    if (!ch) return false;
-    if (socket.user.isAdmin && !ch.is_dm) return true;
-    return hasChannelAccess(channelId);
+    return !ctx.openRefusal(socket.user, channelId);
   }
 
   function hasChannelAccess(channelId) {
-    if (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(channelId, socket.user.id)) return false;
-    if (socket.user.isAdmin) return true;
-    return ctx.roleGateAllows(socket.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channelId));
+    return !ctx.memberRefusal(socket.user, channelId);
   }
 
   // The admin's files-per-message setting (Uploads & Limits, #5561).
@@ -346,12 +345,8 @@ module.exports = function register(socket, ctx) {
     const channel = db.prepare('SELECT id, is_forum, role_gate, forum_blog, is_dm, is_group FROM channels WHERE code = ?').get(code);
     if (!channel) return;
 
-    const member = db.prepare(
-      'SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?'
-    ).get(channel.id, socket.user.id);
-    // Being the admin is no key to other people's DMs.
-    if (!member && (!socket.user.isAdmin || channel.is_dm)) return socket.emit('error-msg', 'Not a member of this channel');
-    if (!socket.user.isAdmin && !ctx.roleGateAllows(socket.user.id, channel)) return socket.emit('error-msg', 'This channel needs a role you do not hold');
+    const refusal = ctx.openRefusal(socket.user, channel.id);
+    if (refusal) return socket.emit('error-msg', refusal);
 
     const floor = groupHistoryFloor(db, channel, socket.user.id);
     // A link can point at a thread reply (or a reply in a forum topic), which
@@ -1092,22 +1087,7 @@ module.exports = function register(socket, ctx) {
 
     // Allow self-delete fallback only if the policy allows it. Mirrors
     // `delete-message`'s logic for own messages.
-    let allowOwnDelete = true;
-    if (!socket.user.isAdmin) {
-      try {
-        // (#5433) Channel-scoped override rows only apply in their channel.
-        const chain = getChannelRoleChain(channel.id);
-        const ph = chain.map(() => '?').join(',');
-        const deny = db.prepare(
-          `SELECT allowed FROM user_role_perms WHERE user_id = ? AND permission = 'delete_own_messages' AND (channel_id IS NULL OR channel_id IN (${ph})) ORDER BY allowed ASC LIMIT 1`
-        ).get(socket.user.id, ...chain);
-        if (deny && deny.allowed === 0) allowOwnDelete = false;
-      } catch (err) {
-        // Could not rule out a deny override, so fail closed.
-        allowOwnDelete = false;
-        console.error('bulk delete: delete_own_messages check failed:', err.message);
-      }
-    }
+    const allowOwnDelete = !ctx.isDenied(socket.user.id, 'delete_own_messages', channel.id);
 
     const placeholders = ids.map(() => '?').join(',');
     const rows = db.prepare(
@@ -1343,7 +1323,7 @@ module.exports = function register(socket, ctx) {
       return socket.emit('error-msg', 'Slow down, you\'re sending messages too fast');
     }
 
-    const channel = db.prepare('SELECT id, name, slow_mode_interval, text_enabled, voice_enabled, media_enabled, read_only, is_dm, is_group, is_self_dm, is_forum, forum_tags, role_gate FROM channels WHERE code = ?').get(code);
+    const channel = db.prepare('SELECT id, name, slow_mode_interval, text_enabled, voice_enabled, media_enabled, is_dm, is_group, is_self_dm, is_forum, forum_tags, role_gate FROM channels WHERE code = ?').get(code);
     if (!channel) return socket.emit('error-msg', 'Channel not found. Try switching channels and back');
     const _encryptWhy = encryptionRefusal(channel, content, { parts, ephemeral: !!ephemeralTo, files: data.files });
     if (_encryptWhy) return socket.emit('error-msg', _encryptWhy);
@@ -1379,11 +1359,8 @@ module.exports = function register(socket, ctx) {
       }
     }
 
-    const member = db.prepare(
-      'SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?'
-    ).get(channel.id, socket.user.id);
-    if (!member) return socket.emit('error-msg', 'Not a member of this channel');
-    if (!socket.user.isAdmin && !ctx.roleGateAllows(socket.user.id, channel)) return socket.emit('error-msg', 'This channel needs a role you do not hold');
+    const refusal = ctx.memberRefusal(socket.user, channel.id);
+    if (refusal) return socket.emit('error-msg', refusal);
     if (ephemeralTo) {
       // Here it would be a new topic, which is never stored and so could
       // never be opened. In a topic it goes with send-thread-message.
@@ -1406,7 +1383,7 @@ module.exports = function register(socket, ctx) {
     if (enforceAutomod(content, { surface: channel.is_dm ? 'dm' : 'message', channelId: channel.id, markdown: true })) return;
     if (parts.any && enforceAutomod(botComponents.plainText(parts), { surface: channel.is_dm ? 'dm' : 'message', channelId: channel.id, markdown: true })) return;
 
-    if (channel.read_only === 1 && !socket.user.isAdmin && !userHasPermission(socket.user.id, 'read_only_override', channel.id)) {
+    if (!userHasPermission(socket.user.id, 'send_messages', channel.id)) {
       return socket.emit('error-msg', 'This channel is read-only');
     }
 
@@ -1431,6 +1408,7 @@ module.exports = function register(socket, ctx) {
       }
     }
 
+    if (!channel.is_dm && mediaGroup.hasMedia(content) && uploadsTakenIn(channel.id)) return socket.emit('error-msg', NO_UPLOADS);
     if (channel.media_enabled === 0 && !socket.user.isAdmin) {
       if (mediaGroup.hasMedia(content)) {
         return socket.emit('error-msg', 'Media uploads are disabled in this channel');
@@ -1486,20 +1464,8 @@ module.exports = function register(socket, ctx) {
     // A message that deletes itself is its sender deleting it, so someone
     // denied delete_own_messages cannot send one. Refused rather than sent
     // as a normal message, which the sender did not ask for; fails closed.
-    if (destructAt && !socket.user.isAdmin) {
-      try {
-        const chain = getChannelRoleChain(channel.id);
-        const ph = chain.map(() => '?').join(',');
-        const deny = db.prepare(
-          `SELECT allowed FROM user_role_perms WHERE user_id = ? AND permission = 'delete_own_messages' AND (channel_id IS NULL OR channel_id IN (${ph})) ORDER BY allowed ASC LIMIT 1`
-        ).get(socket.user.id, ...chain);
-        if (deny && deny.allowed === 0) {
-          return socket.emit('error-msg', 'You don\'t have permission to send self-destructing messages');
-        }
-      } catch (err) {
-        console.error('send-message: delete_own_messages check failed:', err.message);
-        return socket.emit('error-msg', 'Failed to send message');
-      }
+    if (destructAt && ctx.isDenied(socket.user.id, 'delete_own_messages', channel.id)) {
+      return socket.emit('error-msg', 'You don\'t have permission to send self-destructing messages');
     }
 
     const trimmed = content.trim();
@@ -2059,6 +2025,7 @@ module.exports = function register(socket, ctx) {
     const media = mediaGroup.hasMedia(content);
     if (channel.text_enabled === 0 && !(media && mediaGroup.isMediaOnly(content))) return 'Text messages are disabled in this channel';
     if (media && channel.media_enabled === 0 && !isAdmin) return 'Media uploads are disabled in this channel';
+    if (media && uploadsTakenIn(channel.id)) return NO_UPLOADS;
     return null;
   }
 
@@ -2070,13 +2037,13 @@ module.exports = function register(socket, ctx) {
     if (!isString(data.content, 1, sizeCeiling(scheduleMaxChars()))) return cb({ error: 'Nothing to send, or the message is too long' });
     const sendAt = parseSendAt(data.sendAt);
     if (!sendAt) return cb({ error: `Pick a time in the future, up to ${SCHEDULE_MAX_DAYS} days away` });
-    const channel = db.prepare('SELECT id, is_dm, read_only, text_enabled, media_enabled FROM channels WHERE code = ?').get(code);
+    const channel = db.prepare('SELECT id, is_dm, text_enabled, media_enabled FROM channels WHERE code = ?').get(code);
     if (!channel) return cb({ error: 'Channel not found' });
     if (channel.is_dm) return cb({ error: 'Scheduled sends are not available in direct messages' });
     const refusal = scheduleRefusal(data.content.trim(), channel, socket.user.isAdmin);
     if (refusal) return cb({ error: refusal });
     if (!hasChannelAccess(channel.id)) return cb({ error: 'Not a member of this channel' });
-    if (channel.read_only === 1 && !socket.user.isAdmin && !userHasPermission(socket.user.id, 'read_only_override', channel.id)) return cb({ error: 'This channel is read-only' });
+    if (!userHasPermission(socket.user.id, 'send_messages', channel.id)) return cb({ error: 'This channel is read-only' });
     const mute = activeMuteNotice(socket.user.id);
     if (mute) return cb({ error: mute });
     const wait = youngAccountWait(channel.id);
@@ -2156,22 +2123,20 @@ module.exports = function register(socket, ctx) {
           }
           db.prepare('DELETE FROM scheduled_messages WHERE id = ?').run(row.id);
           const author = db.prepare('SELECT id, username, display_name, avatar, avatar_shape, border, border_transform, animate_profile FROM users WHERE id = ?').get(row.user_id);
-          const member = db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(row.channel_id, row.user_id);
-          if (!author || !member) continue;
+          if (!author) continue;
           // The rules at the moment it goes out, not when it was queued: a
           // ban or a mute since then, a channel gone read-only, text-off or
-          // media-off, required roles lost, or mention_everyone taken away
-          // all count.
+          // media-off, a role lost, or mention_everyone taken away all count.
           if (db.prepare('SELECT 1 FROM bans WHERE user_id = ?').get(author.id)) continue;
           if (activeMuteNotice(author.id)) continue;
-          const chNow = db.prepare('SELECT id, read_only, text_enabled, media_enabled, role_gate FROM channels WHERE id = ?').get(row.channel_id);
+          const chNow = db.prepare('SELECT id, text_enabled, media_enabled FROM channels WHERE id = ?').get(row.channel_id);
           if (!chNow) continue;
           const passes = ctx.isAdministrator(author.id);
           const media = mediaGroup.hasMedia(row.content);
           if (chNow.text_enabled === 0 && !(media && mediaGroup.isMediaOnly(row.content))) continue;
-          if (media && chNow.media_enabled === 0 && !passes) continue;
-          if (!passes && chNow.read_only === 1 && !userHasPermission(author.id, 'read_only_override', chNow.id)) continue;
-          if (!passes && !ctx.roleGateAllows(author.id, chNow)) continue;
+          if (media && ((chNow.media_enabled === 0 && !passes) || uploadsTakenIn(chNow.id, author.id))) continue;
+          if (!userHasPermission(author.id, 'send_messages', chNow.id)) continue;
+          if (ctx.memberRefusal({ id: author.id, isAdmin: passes }, chNow.id)) continue;
           // A scheduled "@silent" message goes out silent too.
           const sched = takeSilent(row.content);
           const sendContent = pingSafe(sched.content, author.id, chNow.id);
@@ -2341,6 +2306,7 @@ module.exports = function register(socket, ctx) {
     // The channel's text and media switches hold for edits as for sends.
     if (channel.text_enabled === 0 && !channel.is_dm && !mediaGroup.isMediaOnly(newContent)) return socket.emit('error-msg', 'Text messages are disabled in this channel');
     if (channel.media_enabled === 0 && !channel.is_dm && !socket.user.isAdmin && mediaGroup.hasMedia(newContent)) return socket.emit('error-msg', 'Media uploads are disabled in this channel');
+    if (!channel.is_dm && mediaGroup.hasMedia(newContent) && uploadsTakenIn(channel.id)) return socket.emit('error-msg', NO_UPLOADS);
 
     // Edits get the same link policy as sends. Without this the filter is
     // trivially bypassed: post something harmless, then edit the payload in.
@@ -2390,10 +2356,7 @@ module.exports = function register(socket, ctx) {
     // Deleting starts with being there. A DM belongs to its two people, so
     // only they can delete in it, whatever server-wide delete permission
     // someone else holds; anywhere else, a non-admin must be in the channel.
-    const _inChannel = !!messageChannelMember(db, channel.id, socket.user.id);
-    if (channel.is_dm ? !_inChannel : (!_inChannel && !socket.user.isAdmin)) return;
-    // A role-gated channel is out of reach for people its gate keeps out.
-    if (!channel.is_dm && !socket.user.isAdmin && !hasChannelAccess(channel.id)) return;
+    if (!canTouchChannel(channel.id)) return;
 
     const msg = messageForAction(db, channel.id, data.messageId);
     // Already gone (a scrub or another delete got there first, and this
@@ -2404,18 +2367,8 @@ module.exports = function register(socket, ctx) {
     if (kept) return socket.emit('error-msg', kept);
 
     if (msg.user_id === socket.user.id) {
-      if (!socket.user.isAdmin) {
-        try {
-          // (#5433) Channel-scoped override rows only apply in their channel.
-          const deny = ownDeleteOverride(db, socket.user.id, getChannelRoleChain(channel.id));
-          if (deny && deny.allowed === 0) {
-            return socket.emit('error-msg', 'You don\'t have permission to delete messages');
-          }
-        } catch (err) {
-          // Could not rule out a deny override, so fail closed.
-          console.error('delete-message: delete_own_messages check failed:', err.message);
-          return socket.emit('error-msg', 'Failed to delete message');
-        }
+      if (ctx.isDenied(socket.user.id, 'delete_own_messages', channel.id)) {
+        return socket.emit('error-msg', 'You don\'t have permission to delete messages');
       }
     } else {
       // In a DM each person deletes only their own messages.
@@ -2498,7 +2451,7 @@ module.exports = function register(socket, ctx) {
     if (!/^[a-f0-9]{8}$/i.test(fromCode) || !/^[a-f0-9]{8}$/i.test(toCode)) return cb({ error: 'Invalid channel codes' });
 
     const fromCh = db.prepare('SELECT id, name, is_dm, is_forum FROM channels WHERE code = ?').get(fromCode);
-    const toCh   = db.prepare('SELECT id, name, is_dm, is_forum, read_only, text_enabled, media_enabled FROM channels WHERE code = ?').get(toCode);
+    const toCh   = db.prepare('SELECT id, name, is_dm, is_forum, text_enabled, media_enabled FROM channels WHERE code = ?').get(toCode);
     if (!fromCh || !toCh) return cb({ error: 'Channel not found' });
     if (fromCh.is_dm || toCh.is_dm) return cb({ error: 'Cannot move messages to or from DMs' });
 
@@ -2511,7 +2464,7 @@ module.exports = function register(socket, ctx) {
     // the destination in moveMessages.js.
     if (!socket.user.isAdmin) {
       if (!hasChannelAccess(fromCh.id) || !hasChannelAccess(toCh.id)) return cb({ error: 'Channel not found' });
-      if (toCh.read_only === 1 && !userHasPermission(socket.user.id, 'read_only_override', toCh.id)) {
+      if (!userHasPermission(socket.user.id, 'send_messages', toCh.id)) {
         return cb({ error: 'That channel is read-only' });
       }
     }
@@ -2857,16 +2810,17 @@ module.exports = function register(socket, ctx) {
 
       const code = socket.currentChannel;
       if (!code) return;
-      const channel = db.prepare('SELECT id, name, text_enabled, media_enabled, read_only, is_dm FROM channels WHERE code = ?').get(code);
+      const channel = db.prepare('SELECT id, name, text_enabled, media_enabled, is_dm FROM channels WHERE code = ?').get(code);
       if (!channel) return;
       // A poll's question and answers are stored and sent as plain text, so
       // a DM, which is encrypted end to end, cannot have one.
       if (channel.is_dm) return socket.emit('error-msg', 'Polls are not available in direct messages');
       if (channel.text_enabled === 0) return socket.emit('error-msg', 'Polls are not allowed when text is disabled');
       if (hasImages && channel.media_enabled === 0 && !socket.user.isAdmin) return socket.emit('error-msg', 'Media uploads are disabled in this channel');
+      if (hasImages && uploadsTakenIn(channel.id)) return socket.emit('error-msg', NO_UPLOADS);
       const member = hasChannelAccess(channel.id);
       if (!member) return socket.emit('error-msg', 'Not a member of this channel');
-      if (channel.read_only === 1 && !socket.user.isAdmin && !userHasPermission(socket.user.id, 'read_only_override', channel.id)) {
+      if (!userHasPermission(socket.user.id, 'send_messages', channel.id)) {
         return socket.emit('error-msg', 'This channel is read-only');
       }
       if (refuseYoungAccount(channel.id)) return;
@@ -3108,10 +3062,8 @@ module.exports = function register(socket, ctx) {
     const channel = { id: parent.channel_id };
 
     // Verify the user is a member of the channel (admins exempt).
-    const member = messageChannelMember(db, channel.id, socket.user.id);
-    if (!member && !socket.user.isAdmin) return;
     // A role gate on the channel covers its threads too (#5597).
-    if (!socket.user.isAdmin && !ctx.roleGateAllows(socket.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channel.id))) return;
+    if (ctx.openRefusal(socket.user, channel.id)) return;
 
     // Opening a thread marks every reply in it seen for this account, and the
     // person's other devices drop the unread dot too (#5641).
@@ -3209,10 +3161,8 @@ module.exports = function register(socket, ctx) {
     const channel = { id: parent.channel_id, is_dm: parent.is_dm };
 
     // Verify the user is a member of the channel (admins exempt).
-    const tMember = messageChannelMember(db, channel.id, socket.user.id);
-    if (!tMember && !socket.user.isAdmin) return;
     // A role gate on the channel covers its threads too (#5597).
-    if (!socket.user.isAdmin && !ctx.roleGateAllows(socket.user.id, db.prepare('SELECT id, role_gate FROM channels WHERE id = ?').get(channel.id))) return;
+    if (ctx.openRefusal(socket.user, channel.id)) return;
 
     // A closed forum topic takes no more replies, except from moderators
     // (delete_message, the same people who may close it) and admins.
@@ -3239,11 +3189,9 @@ module.exports = function register(socket, ctx) {
     const tMute = muteNotice(getActiveMute(db, socket.user.id));
     if (tMute) return socket.emit('error-msg', tMute);
 
-    const tChannelRow = db.prepare('SELECT read_only, text_enabled, media_enabled FROM channels WHERE id = ?').get(channel.id);
-    if (tChannelRow && tChannelRow.read_only === 1 && !socket.user.isAdmin &&
-        !userHasPermission(socket.user.id, 'read_only_override', channel.id)) {
-      return socket.emit('error-msg', 'This channel is read-only');
-    }
+    const tChannelRow = db.prepare('SELECT text_enabled, media_enabled FROM channels WHERE id = ?').get(channel.id);
+    const tNeeds = threadPosting.threadPermission(db, parent);
+    if (!userHasPermission(socket.user.id, tNeeds, channel.id)) return socket.emit('error-msg', threadPosting.REFUSALS[tNeeds]);
     // The channel's text and media switches, as send-message applies them.
     if (tChannelRow && tChannelRow.text_enabled === 0 && (!mediaGroup.isMediaOnly(content) || tChannelRow.media_enabled === 0)) {
       return socket.emit('error-msg', 'Text messages are disabled in this channel');
@@ -3251,6 +3199,7 @@ module.exports = function register(socket, ctx) {
     if (tChannelRow && tChannelRow.media_enabled === 0 && mediaGroup.hasMedia(content) && !socket.user.isAdmin) {
       return socket.emit('error-msg', 'Media uploads are disabled in this channel');
     }
+    if (mediaGroup.hasMedia(content) && uploadsTakenIn(channel.id)) return socket.emit('error-msg', NO_UPLOADS);
 
     if (refuseYoungAccount(channel.id)) return;
     content = sanitizeText(content);

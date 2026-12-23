@@ -1069,7 +1069,7 @@ test('the real PostgreSQL app supports signup, login and public-room browsing', 
   });
   await t.test('the initial browser burst includes roles, notices and scoped admin reads', async () => {
     const { socket } = await connect(alice.token);
-    assert.ok((await emit(socket, 'get-roles', 'roles-list')).some(role => role.name === 'Member' && role.permissions.length));
+    assert.ok((await emit(socket, 'get-roles', 'roles-list')).some(role => role.name === 'Mod' && role.permissions.length));
     assert.deepEqual(await emit(socket, 'get-group-invites', 'group-dm-invites'), { invites: [] });
     assert.deepEqual(await emit(socket, 'get-recovery-notice-state', 'recovery-notice-state'), { show: true });
     const warnings = await new Promise(resolve => socket.emit('get-pending-warnings', {}, resolve));

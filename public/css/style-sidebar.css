@@ -1642,18 +1642,6 @@ select.cfn-select.cfn-input {
   font-family: var(--font-heading), var(--font-emoji);
 }
 
-.channel-code-tag {
-  font-size: 0.6875rem;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  background: var(--bg-tertiary);
-  padding: 0.125rem 0.5rem;   /* 2px 8px, scales with the font like the tag text */
-  border-radius: 10px;
-  letter-spacing: 0.5px;
-}
-
-.channel-code-tag:empty { display: none; }
-
 /* ── Welcome Screen ────────────────────────────────────── */
 
 .welcome-screen { flex: 1; display: flex; align-items: center; justify-content: center; }

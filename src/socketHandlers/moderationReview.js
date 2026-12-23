@@ -5,6 +5,7 @@ const { utcNow } = require('../modCases');
 const { getActiveMute } = require('../db/messagePosting');
 const createModerationEvents = require('./moderationEvents');
 const { notifyStaffOfTimeout } = require('../staffTimeoutNotice');
+const { syncSteps } = require('../channelMembership');
 
 function memberName(tx, userId, changingTimeout = false) {
   const lock = changingTimeout && tx.kind === 'postgres' ? ' FOR NO KEY UPDATE' : '';
@@ -105,6 +106,8 @@ module.exports = function registerModerationReview(socket, ctx, on = socket.on.b
     }
     yield tx.prepare('DELETE FROM bans WHERE user_id = ?').run(userId);
     yield tx.prepare('DELETE FROM ban_appeals WHERE user_id = ?').run(userId);
+    // What changed about their channels while they were banned.
+    yield* syncSteps(tx, { userId });
     const target = yield memberName(tx, userId);
     yield audit(tx, { action: 'user_unban', target_id: userId, target_name: target?.username || null });
     const bans = yield* banList(tx, false);

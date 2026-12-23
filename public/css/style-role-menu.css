@@ -1,7 +1,7 @@
 /* The role menu (app-role-menu.js), and the searchable list it shares with a
    person's roles (app-role-picker.js). */
-#role-menu-overlay { z-index: 100001; }
-#role-menu-overlay.is-saving .rm-body { opacity: 0.6; pointer-events: none; }
+#role-menu-overlay, #channel-permissions-overlay { z-index: 100001; }
+:is(#role-menu-overlay, #channel-permissions-overlay).is-saving .rm-body { opacity: 0.6; pointer-events: none; }
 .rm-modal { display: flex; flex-direction: column; width: min(96vw, 60rem); max-width: 96vw; height: min(88vh, 46rem); padding: 0; overflow: hidden; }
 .rm-top { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .rm-top h3 { flex: 1; margin: 0; }
@@ -101,6 +101,14 @@ button.rm-pick-role { width: 100%; border: 0; background: transparent; color: va
 .rm-edit-roles { padding: 0.125rem 0.6rem; border: 1px dashed currentColor; border-radius: 0.75rem; background: transparent; color: inherit; font: inherit; font-size: 0.75rem; cursor: pointer; }
 .rm-edit-roles:hover { border-style: solid; }
 .profile-popup-hover .rm-edit-roles { visibility: hidden; }
+/* Channel permissions (app-channel-permissions.js) */
+.cp-sync { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--bg-tertiary); font-size: 0.82rem; }
+.cp-sync[hidden] { display: none; }
+.cp-sync b { color: var(--warning, var(--text-primary)); }
+.cp-sync.is-synced b { color: var(--success); }
+.cp-pick { padding-left: 10px; }
+#cp-main .rm-role-bar { justify-content: flex-start; }
+#cp-main .rm-perm.is-off .rm-perm-text { opacity: 0.75; }
 @media (max-width: 700px) {
   .rm-body { flex-direction: column; }
   .rm-side { width: auto; max-height: 40%; border-right: 0; border-bottom: 1px solid var(--border); }

@@ -100,9 +100,6 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
   });
 
   // Invite to Channel (submenu)
-  // Private channels are excluded for non-admins: regular members can't bypass
-  // the code requirement by using the right-click invite menu.
-  // Both is_private=1 and code_visibility='private' count as private here.
   // Private channels are offered to whoever the server would actually accept an
   // invite from: an admin, the channel's creator, or a moderator in that
   // channel. canInvitePrivate is decided per channel server-side. Previously
@@ -110,7 +107,7 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
   // no button. (#5466)
   const inviteChannels = (this.channels || []).filter(ch =>
     !ch.is_dm && ch.name &&
-    ((!ch.is_private && ch.code_visibility !== 'private') || this.user?.isAdmin || ch.canInvitePrivate)
+    (!ch.is_private || this.user?.isAdmin || ch.canInvitePrivate)
   );
   if (inviteChannels.length > 0) {
     addSubmenu(`📨 ${t('context.invite_to_channel')}`, inviteChannels.map(ch => [`# ${ch.name}`, ch.topic || ch.name, () => {
@@ -130,7 +127,7 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
 
   // ── Moderation sections: same gating the old gear menu used ──
   const isAdmin = this.user.isAdmin;
-  const canKick = this._hasPerm('kick_user');
+  const canKick = this._hasPermHere('kick_user');
   const canMute = this._hasPerm('mute_user');
   const canMod = canKick || canMute;
   const canPromote = this._hasPerm('promote_user');
@@ -142,7 +139,7 @@ _showUserContextMenu(e, targetUserId, targetNameOverride) {
   // mod-ish powers; regular members use "Invite to Channel" above instead.
   const addToChannelList = (this.channels || []).filter(ch =>
     !ch.is_dm && ch.name && !ch.parent_channel_id &&
-    ((!ch.is_private && ch.code_visibility !== 'private') || isAdmin || ch.canInvitePrivate)
+    (!ch.is_private || isAdmin || ch.canInvitePrivate)
   );
   const canAddToChannel = (canMod || canPromote || canBan) && addToChannelList.length > 0 && targetUserId !== this.user?.id;
 

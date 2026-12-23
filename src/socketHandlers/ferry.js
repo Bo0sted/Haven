@@ -16,6 +16,7 @@
  */
 
 const { reachableChannel } = require('./channelAccess');
+const { everyonePerms, setEveryonePerms } = require('../everyone');
 
 const SNOWFLAKE = /^[0-9]{15,25}$/;
 const DIRECTIONS = new Set(['both', 'to_discord', 'to_haven']);
@@ -79,7 +80,7 @@ module.exports = function register(socket, ctx) {
                     WHERE rp.role_id = r.id AND rp.permission = 'use_ferry' AND rp.allowed = 1) AS can_ferry
       FROM roles r
       ORDER BY r.level DESC, r.name COLLATE NOCASE
-    `).all();
+    `).all().concat({ id: 0, name: 'Everyone', level: 0, color: null, can_ferry: everyonePerms(db).includes('use_ferry') ? 1 : 0 });
   }
 
   function configPayload() {
@@ -166,11 +167,13 @@ module.exports = function register(socket, ctx) {
     const roleId = parseInt(data?.roleId);
     if (!Number.isInteger(roleId)) return;
 
-    const role = db.prepare('SELECT id, name FROM roles WHERE id = ?').get(roleId);
+    const role = roleId === 0 ? { name: 'Everyone' } : db.prepare('SELECT id, name FROM roles WHERE id = ?').get(roleId);
     if (!role) return socket.emit('error-msg', 'Role not found');
 
     try {
-      if (data.allowed) {
+      if (roleId === 0) {
+        setEveryonePerms(db, [...everyonePerms(db).filter(p => p !== 'use_ferry'), ...(data.allowed ? ['use_ferry'] : [])]);
+      } else if (data.allowed) {
         db.prepare(
           "INSERT OR IGNORE INTO role_permissions (role_id, permission, allowed) VALUES (?, 'use_ferry', 1)"
         ).run(roleId);

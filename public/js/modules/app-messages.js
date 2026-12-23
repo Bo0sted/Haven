@@ -1183,6 +1183,9 @@ _createMessageEl(msg, prevMsg) {
 
   const reactionsAllowed = isDmContext || this._channelAllowsReactions?.(this.currentChannel) !== false;
   const postBlocked = !isDmContext && !!this._channelBlocksPosting?.(this.currentChannel);
+  // Before the message is drawn, so its thread is looked up here.
+  const here = this.channels?.find(c => c.code === this.currentChannel);
+  const threadBlocked = !isDmContext && !this.user?.isAdmin && (here?.canReplyInThreads === false || (here?.canStartThreads === false && !here.is_forum && !msg.thread?.count));
   const toolbarActions = [
     ...(reactionsAllowed ? [{ key: 'react', html: `<button data-action="react" title="${t('msg_toolbar.react')}">${iReact}</button>` }] : []),
     // Always drawn, and hidden while posting is blocked, so they come back
@@ -1191,14 +1194,14 @@ _createMessageEl(msg, prevMsg) {
     // Threads are not available in DMs - omit the button entirely so there is
     // no entry point. Server-side `send-thread-message` and `get-thread-messages`
     // also reject DM channels as a defence in depth.
-    ...(isDmContext ? [] : [{ key: 'thread', html: `<button data-action="thread" title="${t('msg_toolbar.thread')}"${postBlocked ? ' hidden' : ''}>${iThread}</button>` }]),
+    ...(isDmContext ? [] : [{ key: 'thread', html: `<button data-action="thread" title="${t('msg_toolbar.thread')}"${threadBlocked ? ' hidden' : ''}>${iThread}</button>` }]),
     // Message links contain the DM channel code - never expose them in DM context.
     ...(canShareLink ? [{ key: 'copy-link', html: `<button data-action="copy-link" title="${t('msg_toolbar.copy_link')}">${iLink}</button>` }] : [])
   ];
   // Gate pin/unpin on the explicit `pin_message` permission so granting it via
   // a role (without making the user a moderator) actually shows the button.
-  const canPin = this.user.isAdmin || this._hasPerm('pin_message');
-  const canArchive = this.user.isAdmin || this._hasPerm('archive_messages');
+  const canPin = this.user.isAdmin || this._hasPermHere('pin_message');
+  const canArchive = this.user.isAdmin || this._hasPermHere('archive_messages');
   const canDelete = msg.user_id === this.user.id || this._canDeleteOthers();
   if (canPin) {
     toolbarActions.push({

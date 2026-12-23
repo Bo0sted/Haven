@@ -17,7 +17,7 @@ _renderPinnedPanel(pins) {
 
   count.textContent = `📌 ${t(pins.length !== 1 ? 'pinned_panel.count_other' : 'pinned_panel.count_one', { count: pins.length })}`;
 
-  const canUnpin = this.user?.isAdmin || this._hasPerm('pin_message');
+  const canUnpin = this.user?.isAdmin || this._hasPermHere('pin_message');
 
   if (pins.length === 0) {
     list.innerHTML = `<p class="muted-text" style="padding:12px">${t('pinned_panel.no_messages')}</p>`;
@@ -119,7 +119,7 @@ _closePinsPiP() {
 _renderPinsPiPList(pins) {
   const list = document.getElementById('pins-pip-list');
   if (!list) return;
-  const canUnpin = this.user?.isAdmin || this._hasPerm('pin_message');
+  const canUnpin = this.user?.isAdmin || this._hasPermHere('pin_message');
   if (!pins || pins.length === 0) {
     list.innerHTML = `<p class="muted-text" style="padding:12px">${t('pinned_panel.no_messages')}</p>`;
     return;
@@ -436,7 +436,7 @@ _showMessageContextMenu(e, msgEl) {
     this._hideMessageContextMenu();
     if (action === 'seen-by') return void this._showSeenBy(msgId, e.clientX, e.clientY);
     if (bar && action !== 'copy-href') return void bar.querySelector(`[data-action="${action}"], [data-thread-action="${action}"]`)?.click();
-    if (['reply', 'quote', 'thread'].includes(action) && this._channelBlocksPosting?.()) return this._showToast?.(t('thread_runtime.read_only_no_replies'), 'info');
+    if (action === 'thread' ? this._threadBlocksPosting(msgId) : ['reply', 'quote'].includes(action) && this._channelBlocksPosting?.()) return this._showToast?.(t('thread_runtime.read_only_no_replies'), 'info');
     if (action === 'edit') {
       this._startEditMessage(msgEl, msgId);
     } else if (action === 'reply') {
@@ -518,8 +518,8 @@ _channelMenuItems(msgEl, msgId) {
   const isOwn      = String(msgEl.dataset.userId) === String(this.user?.id);
   const isPinned   = msgEl.dataset.pinned === '1'  || msgEl.classList.contains('pinned');
   const isArchived = msgEl.dataset.archived === '1' || msgEl.classList.contains('archived');
-  const canPin       = !!(this.user?.isAdmin || this._hasPerm('pin_message'));
-  const canArchive   = !!(this.user?.isAdmin || this._hasPerm('archive_messages'));
+  const canPin       = !!(this.user?.isAdmin || this._hasPermHere('pin_message'));
+  const canArchive   = !!(this.user?.isAdmin || this._hasPermHere('archive_messages'));
   const canShareLink = !isDm && !!this._canShareChannelLink?.(this.currentChannel);
   const postBlocked = !isDm && !!this._channelBlocksPosting?.(this.currentChannel);
   const canDelete    = isOwn || this._canDeleteOthers();
@@ -527,7 +527,7 @@ _channelMenuItems(msgEl, msgId) {
   // carry an upload. Your own always; anyone else's needs manage_tags.
   const hasAttachment = (this._getMessageAttachments?.(msgId) || []).length > 0;
   const canEditTags  = !isDm && hasAttachment &&
-                       (isOwn || this.user?.isAdmin || this._hasPerm('manage_tags'));
+                       (isOwn || this.user?.isAdmin || this._hasPermHere('manage_tags'));
 
   // Layout: the actions defined first (Edit, Reply, Quote, Pin), separator,
   // the remaining hover-toolbar actions (React, Thread, Copy Link, Protect),
@@ -546,7 +546,7 @@ _channelMenuItems(msgEl, msgId) {
   // Separator, then the rest of the hover-toolbar actions
   items.push('<hr class="channel-ctx-sep">');
   items.push(`<button class="channel-ctx-item" data-action="react">😀 <span>${t('msg_toolbar.react')}</span></button>`);
-  if (!isDm && !postBlocked) items.push(`<button class="channel-ctx-item" data-action="thread">🧵 <span>${t('msg_toolbar.thread')}</span></button>`);
+  if (!isDm && !this._threadBlocksPosting(msgId)) items.push(`<button class="channel-ctx-item" data-action="thread">🧵 <span>${t('msg_toolbar.thread')}</span></button>`);
   if (canShareLink) items.push(`<button class="channel-ctx-item" data-action="copy-link">🔗 <span>${t('msg_toolbar.copy_link')}</span></button>`);
   if (canArchive) {
     items.push(isArchived
@@ -561,7 +561,7 @@ _channelMenuItems(msgEl, msgId) {
   if (this._canSetMessageNsfw?.(msgEl, isDm)) items.push(this._messageNsfwMenuHtml(msgEl.dataset.nsfw === '1'));
   // Picking messages to move or put in a thread, starting with this one. The
   // header's Select button is hidden on phones, so this is their way in.
-  if (!isDm && this._hasPerm('move_messages')) items.push(`<button class="channel-ctx-item" data-action="select-messages">☑️ <span>${t('header.select_messages_to_move')}</span></button>`);
+  if (!isDm && this._hasPermHere('move_messages')) items.push(`<button class="channel-ctx-item" data-action="select-messages">☑️ <span>${t('header.select_messages_to_move')}</span></button>`);
   // Official message: mark your own; take the mark off your own, or anyone's
   // you could delete.
   const isHighlighted = msgEl.dataset.highlighted === '1';
@@ -726,7 +726,7 @@ _msgTagEditorRenderList(query, results) {
     list.appendChild(item);
   });
   const exact = norm && (applied.has(norm.norm) || (results || []).some(tg => String(tg.name).toLocaleLowerCase() === norm.norm));
-  if (norm && !exact && this._hasPerm && this._hasPerm('manage_tags')) {
+  if (norm && !exact && this._hasPermHere?.('manage_tags')) {
     const create = document.createElement('button');
     create.type = 'button';
     create.className = 'tag-popup-item tag-popup-create';

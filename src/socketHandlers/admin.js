@@ -17,6 +17,7 @@ const { MEDIA_GROUP_LAYOUTS } = require('../mediaGroup');
 const { forgetLimit } = require('../idleSignout');
 const { reachableChannel, closedChannel } = require('./channelAccess');
 const { cleanWebhookName, cleanWebhookAvatarUrl } = require('../webhookFields');
+const { inviteChannelIds } = require('../inviteCodes');
 const readAuditLog = require('../db/auditLog');
 const { searchMembers } = require('../db/memberSearch');
 
@@ -138,7 +139,7 @@ module.exports = function register(socket, ctx) {
       'keep_self_destructed_attachments', // off removes a self destructed message's files for good instead of holding them
       'giphy_api_key', 'klipy_api_key', 'tenor_api_key', 'preferred_gif_search', 'server_name', 'server_title', 'server_icon', 'server_banner',
       'banner_default_height', 'banner_default_offset', // what members see until they set their own
-      'tunnel_enabled', 'tunnel_provider', 'server_code', 'max_upload_mb', 'max_attachments', 'max_poll_options', 'channel_templates',
+      'tunnel_enabled', 'tunnel_provider', 'max_upload_mb', 'max_attachments', 'max_poll_options', 'channel_templates',
       'max_tags_per_attachment', 'max_tag_len', // (#tagging phase 4) upload-tag limits
       'blocked_upload_extensions', // (#5833) file types members cannot upload
       'automod_ai_enabled', // experimental AutoMod Quarantine AI link checks
@@ -147,7 +148,7 @@ module.exports = function register(socket, ctx) {
       'media_group_layout', // (#5799) pictures sent together: 'grid' or 'stacked'
       'allow_self_purge', // (#5686) members may delete every message they wrote
       'default_theme', 'published_themes', 'channel_sort_mode', 'channel_cat_order', 'channel_cat_sort',
-      'channel_tag_sorts', 'custom_tos', 'welcome_message', 'welcome_attach_avatar', 'vanity_code', 'default_locale',
+      'channel_tag_sorts', 'custom_tos', 'welcome_message', 'welcome_attach_avatar', 'default_locale',
       'login_show_icon', 'login_show_banner', 'login_message', 'login_css', // (#5819) the login page's look
       'role_icon_sidebar', 'role_icon_chat', 'role_icon_after_name',
       'auto_backup_enabled', 'auto_backup_interval_hours', 'auto_backup_retention', 'auto_backup_sections',
@@ -436,20 +437,9 @@ module.exports = function register(socket, ctx) {
       if (!socket.user.isOwner) return socket.emit('error-msg', 'Only the Owner can change the login page CSS.');
       if (value.length > 20000) return socket.emit('error-msg', 'The login page CSS can be up to 20,000 characters.');
     }
-    if (key === 'server_code') return; // managed via generate/rotate events
     if (key === 'server_banner') { if (value && !isValidUploadPath(value)) return; }
     if (key === 'banner_default_height') { const n = parseInt(value, 10); if (String(n) !== value || n < 80 || n > 400) return; }
     if (key === 'banner_default_offset') { const n = parseInt(value, 10); if (String(n) !== value || n < 0 || n > 100) return; }
-    if (key === 'vanity_code') {
-      if (value && (value.length < 3 || value.length > 32 || !/^[a-zA-Z0-9_-]+$/.test(value))) return;
-      if (value) {
-        const conflicts =
-          db.prepare('SELECT 1 FROM channels WHERE code = ?').get(value) ||
-          db.prepare('SELECT 1 FROM invite_codes WHERE code = ?').get(value) ||
-          db.prepare("SELECT 1 FROM server_settings WHERE key = 'server_code' AND value = ?").get(value);
-        if (conflicts) return socket.emit('error-msg', 'That code is already in use. Pick another.');
-      }
-    }
     if (key === 'registration_token_enabled') {
       if (!['true', 'false'].includes(value)) return;
     }
@@ -473,7 +463,7 @@ module.exports = function register(socket, ctx) {
         // Guests can read what they are given. Someone who is not the admin
         // may not hand them a private or role-gated channel.
         if (!socket.user.isAdmin) {
-          const shut = parts.map(Number).some(id => closedChannel(db, id, { gated: true }));
+          const shut = parts.map(Number).some(id => closedChannel(db, id));
           if (shut) return;
         }
       }
@@ -708,33 +698,11 @@ module.exports = function register(socket, ctx) {
     socket.emit('error-msg', `Whitelist ${enabled === 'true' ? 'enabled' : 'disabled'}`);
   });
 
-  // ── Server invite code ──────────────────────────────────
-  socket.on('generate-server-code', () => {
-    if (!socket.user.isAdmin && !userHasPermission(socket.user.id, 'manage_server')) {
-      return socket.emit('error-msg', 'Only admins can manage server codes');
-    }
-    const code = generateUniqueSharedCode();
-    db.prepare('INSERT OR REPLACE INTO server_settings (key, value) VALUES (?, ?)').run('server_code', code);
-    auditAdmin('server_code_new');
-    emitSettingChanged('server_code', code);
-    socket.emit('error-msg', `Server invite code generated: ${code}`);
-  });
-
-  socket.on('clear-server-code', () => {
-    if (!socket.user.isAdmin && !userHasPermission(socket.user.id, 'manage_server')) {
-      return socket.emit('error-msg', 'Only admins can manage server codes');
-    }
-    db.prepare('INSERT OR REPLACE INTO server_settings (key, value) VALUES (?, ?)').run('server_code', '');
-    auditAdmin('server_code_clear');
-    emitSettingChanged('server_code', '');
-    socket.emit('error-msg', 'Server invite code cleared');
-  });
-
   // ── Managed invite links (multi-code menu) ──────────────
   // (#5470) invite_users lets a trusted member hand out invite links without
   // being handed the whole server with them. What an invite can actually do
   // is already bounded: redeeming one only ever joins public, top-level
-  // channels (see _resolveAutoJoinChannels), so a link can't reach a private
+  // channels (see join-channel), so a link can't reach a private
   // channel no matter which ids it names. What still needs bounding is other
   // people's links (a member with invite_users has no business revoking the
   // admin's server-wide link), so they only see and edit their own.
@@ -756,14 +724,9 @@ module.exports = function register(socket, ctx) {
     return row.created_by === socket.user.id ? row : null;
   };
 
-  // True if `code` already names a channel, the server code, the legacy vanity
-  // code, or another invite link: anything join-channel could ambiguously
-  // resolve. Invite codes are checked first at join time, so a collision would
-  // silently shadow a real channel; reject up front instead.
+  // True if `code` already names a channel or another invite link.
   const _inviteCodeTaken = (code, excludeId = null) => {
     if (db.prepare('SELECT 1 FROM channels WHERE code = ?').get(code)) return true;
-    const ss = db.prepare("SELECT value FROM server_settings WHERE key IN ('server_code', 'vanity_code')").all();
-    if (ss.some(r => r.value && r.value === code)) return true;
     const dup = db.prepare('SELECT id FROM invite_codes WHERE code = ?').get(code);
     return !!(dup && dup.id !== excludeId);
   };
@@ -776,6 +739,14 @@ module.exports = function register(socket, ctx) {
     const ids = [...new Set(channels.map(n => parseInt(n)).filter(n => Number.isInteger(n) && n > 0))];
     if (ids.length > 500) return null;
     return JSON.stringify(ids);
+  };
+
+  // Inviting people is not a way into channels the inviter cannot open: they
+  // could use the link themselves. Channels already on the link may stay.
+  const _invitesOutOfReach = (channels, before = '[]') => {
+    if (_canManageAllInvites()) return false;
+    const kept = inviteChannelIds(db, before);
+    return JSON.parse(channels).some(id => !kept?.has(id) && ctx.openRefusal(socket.user, id));
   };
 
   // hours <= 0 / falsy → never expires (null). Stored as a UTC string that
@@ -792,9 +763,9 @@ module.exports = function register(socket, ctx) {
     const mineOnly = !_canManageAllInvites();
     const rows = db.prepare(`
       SELECT ic.*,
-        ic.spent AS use_count,
+        ic.spent AS use_count, COALESCE(cu.display_name, cu.username) AS created_by_name,
         (ic.expires_at IS NOT NULL AND ic.expires_at <= CURRENT_TIMESTAMP) AS is_expired
-      FROM invite_codes ic
+      FROM invite_codes ic LEFT JOIN users cu ON cu.id = ic.created_by
       ${mineOnly ? 'WHERE ic.created_by = ?' : ''}
       ORDER BY ic.created_at DESC
     `).all(...(mineOnly ? [socket.user.id] : []));
@@ -803,9 +774,9 @@ module.exports = function register(socket, ctx) {
       if (r.expires_at) r.expires_at = utcStamp(r.expires_at);
       r.enabled = !!r.enabled;
       r.is_expired = !!r.is_expired;
-      let ch = [];
-      try { const p = JSON.parse(r.channels || '[]'); if (Array.isArray(p)) ch = p; } catch { /* malformed stored list: show the link with no channels */ }
-      r.channels = ch;
+      // null: no list of its own, it opens the default or every open channel.
+      const ids = inviteChannelIds(db, r.channels);
+      r.channels = ids && [...ids];
     });
     target.emit('invite-codes-list', rows);
   };
@@ -850,6 +821,7 @@ module.exports = function register(socket, ctx) {
     const label = typeof data.label === 'string' ? data.label.trim().slice(0, 60) : '';
     const channels = _normaliseInviteChannels(data.channels);
     if (channels === null) return socket.emit('error-msg', 'Invalid channel selection');
+    if (_invitesOutOfReach(channels)) return socket.emit('error-msg', 'You can only invite people to channels you can open');
     const expiresAt = _inviteExpiryStamp(data.expiresInHours);
 
     // Custom slug (optional) or an auto-generated 8-char hex code.
@@ -895,6 +867,7 @@ module.exports = function register(socket, ctx) {
     if ('channels' in data) {
       const channels = _normaliseInviteChannels(data.channels);
       if (channels === null) return socket.emit('error-msg', 'Invalid channel selection');
+      if (_invitesOutOfReach(channels, row.channels)) return socket.emit('error-msg', 'You can only invite people to channels you can open');
       sets.push('channels = ?'); vals.push(channels);
     }
     if ('maxUses' in data) {
@@ -1005,11 +978,8 @@ module.exports = function register(socket, ctx) {
   // A role-gated channel counts only when its gate lets them in: a bot
   // there reads every message through its callback.
   const canBotChannel = (channelId) => {
-    const ch = db.prepare('SELECT id, is_dm, role_gate FROM channels WHERE id = ?').get(channelId);
-    if (!ch || ch.is_dm) return false;
-    if (socket.user.isAdmin) return true;
-    if (!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(ch.id, socket.user.id)) return false;
-    return ctx.roleGateAllows(socket.user.id, ch);
+    const ch = db.prepare('SELECT is_dm FROM channels WHERE id = ?').get(channelId);
+    return !!ch && !ch.is_dm && !ctx.openRefusal(socket.user, channelId);
   };
   // Someone else's bot: seen, never its token or callback secret, and not
   // changed (where it sends messages, with what secret) except by its creator
@@ -1341,8 +1311,7 @@ module.exports = function register(socket, ctx) {
         const ch = db.prepare('SELECT id, role_gate FROM channels WHERE code = ? AND is_dm = 0').get(channelCode);
         // Its members are listed for people in the channel, and through its
         // gate, not for anyone who knows its code.
-        const inIt = ch && !!db.prepare('SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?').get(ch.id, socket.user.id)
-          && ctx.roleGateAllows(socket.user.id, ch);
+        const inIt = ch && !ctx.openRefusal(socket.user, ch.id);
         if (inIt && userHasPermission(socket.user.id, 'view_channel_members', ch.id)) {
           channelOnly = ch.id;
         }

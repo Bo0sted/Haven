@@ -37,7 +37,7 @@ test('someone without View Channel Members sees only themselves until they are l
 
   // A server that holds new arrivals back: the first role cannot see
   // members, and a Verified role can.
-  db.prepare("DELETE FROM role_permissions WHERE permission = 'view_channel_members'").run();
+  for (const table of ['role_permissions', 'everyone_permissions']) db.prepare(`DELETE FROM ${table} WHERE permission = 'view_channel_members'`).run();
   const verified = Number(db.prepare("INSERT INTO roles (name, level, scope, color) VALUES ('Verified', 10, 'server', '#ccc')").run().lastInsertRowid);
   db.prepare("INSERT INTO role_permissions (role_id, permission, allowed) VALUES (?, 'view_channel_members', 1)").run(verified);
   db.prepare('INSERT INTO user_roles (user_id, role_id, channel_id) VALUES (?, ?, NULL)').run(member.id, verified);

@@ -617,12 +617,11 @@ async _pasteFromClipboard(el) {
 },
 
 // ═══════════════════════════════════════════════════════
-// COLLAPSIBLE SIDEBAR SECTIONS (Join / Create)
+// COLLAPSIBLE SIDEBAR SECTIONS
 // ═══════════════════════════════════════════════════════
 
 _setupCollapsibleSections() {
   const sections = [
-    { toggle: 'join-section-toggle', arrow: 'join-section-arrow', body: 'join-section-body', key: 'haven_join_collapsed' },
     { toggle: 'create-section-toggle', arrow: 'create-section-arrow', body: 'create-section-body', key: 'haven_create_collapsed' },
   ];
   sections.forEach(({ toggle, arrow, body, key }) => {

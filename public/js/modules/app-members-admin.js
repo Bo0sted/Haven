@@ -760,6 +760,7 @@ _openMemberChannelPicker(userId, username, mode, channelsOverride = null) {
       } else {
         this.socket.emit('remove-from-channel', { userId, channelId: ch.id }, (res) => {
           if (res && res.error) this._showToast(res.error, 'error');
+          this._warnStillIn(res?.stillIn);
         });
       }
       completed++;

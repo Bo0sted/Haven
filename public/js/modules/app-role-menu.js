@@ -3,10 +3,11 @@
 // (role-draft.js) for Save. Everything hidden or locked here is only a
 // courtesy: the server checks each request by itself (socketHandlers/roles.js,
 // permExceptions.js). Dragging is in app-role-drag.js.
-import { PERM_GROUPS, ROLE_TEMPLATES, permName, permHint } from './perm-catalog.js?v=4.33.8000';
-import { copy, fromPanel, newRole, merge, changes } from './role-draft.js?v=4.33.8000';
+import { PERM_GROUPS, ROLE_TEMPLATES, lockOf, permName, permHint } from './perm-catalog.js?v=4.33.8005';
+import { copy, fromPanel, newRole, merge, changes } from './role-draft.js?v=4.33.8004';
 
 const SHOWN_MEMBERS = 100;
+const freshView = () => ({ tab: 'perms', places: {}, find: {} });
 
 export default {
 
@@ -47,10 +48,11 @@ _initRoleMenu() {
 },
 
 async _openRoleMenu() {
-  this._rm = { people: new Map(), state: null, saved: null, pick: null, tab: 'perms', find: '', jump: null, saving: false, nextId: -1 };
+  this._rm = { people: new Map(), state: null, saved: null, pick: null, view: this._rm?.view || freshView(), jump: null, saving: false, nextId: -1 };
   if (!await this._rmRefresh()) return;
   document.getElementById('role-menu-overlay').style.display = 'flex';
   // Only now does anything have a place to measure.
+  this._rmToPlace();
   this._rmSpy();
 },
 
@@ -75,7 +77,7 @@ async _rmRefresh() {
   rm.state = rm.saved ? merge(rm.saved, rm.state, now) : copy(now);
   rm.saved = now;
   rm.people = new Map(res.users.map(u => [u.id, u]));
-  if (!this._rmRole() && !this._rmPerson()) rm.pick = `role:${rm.state.roles[0]?.id}`;
+  if (!this._rmRole() && !this._rmPerson()) rm.pick = `role:${(rm.state.roles[0] || rm.state.everyone).id}`;
   this._rmRender();
   return true;
 },
@@ -84,7 +86,7 @@ async _rmRefresh() {
 _rmRankOf(userId) {
   const person = this._rm.people.get(userId);
   if (person?.isAdmin) return Infinity;
-  return Math.max(0, ...this._rm.saved.roles.filter(r => !r.channel && person?.roleIds.includes(r.id)).map(r => r.level));
+  return Math.max(0, ...this._rm.saved.roles.filter(r => person?.roleIds.includes(r.id)).map(r => r.level));
 },
 _rmCanEditRole(role) { return this.user.isOwner || role.level < this._rmRankOf(this.user.id); },
 _rmCanAdd() { return this.user.isOwner || this._rmRankOf(this.user.id) > 0; },
@@ -94,16 +96,35 @@ _rmCanGive(role) {
   return !!(this.user.isOwner || (this._hasGlobalPerm('promote_user') && this._rmCanEditRole(role) && role.perms.every(p => this._hasGlobalPerm(p))));
 },
 
-_rmRole() { return this._rm.state.roles.find(r => `role:${r.id}` === this._rm.pick); },
+_rmRole() { return [...this._rm.state.roles, this._rm.state.everyone].find(r => `role:${r.id}` === this._rm.pick); },
 _rmPerson() { const id = /^user:(\d+)$/.exec(this._rm.pick || '')?.[1]; return id && this._rm.state.overrides[id] ? this._rm.people.get(Number(id)) : null; },
 _rmRolesOf(userId) { return this._rm.state.roles.filter(r => r.members.includes(userId)); },
 _rmName(userId) { const p = this._rm.people.get(userId); return p ? this._getNickname(p.id, p.displayName) : t('roles_window.unknown_person'); },
-_rmRoleName(role) { return role.name.trim() || t('roles_window.unnamed'); },
+_rmRoleName(role) { return role.everyone ? t('roles_window.everyone') : role.name.trim() || t('roles_window.unnamed'); },
 _rmLook(role) { return { color: role.color, color2: role.color2, color_shimmer: role.shimmer ? 1 : 0 }; },
 _rmFace(person, big = false) {
   const cls = `rm-face${big ? ' rm-face-big' : ''}`;
   if (person.avatar) return `<img class="${cls}" src="${this._escapeHtml(person.avatar)}" alt="">`;
-  return `<span class="${cls}" style="background:${this._getUserColor(person.username)}">${this._escapeHtml(this._rmName(person.id).slice(0, 1).toUpperCase())}</span>`;
+  return `<span class="${cls}" style="background:${this._getUserColor(person.username)}">${this._escapeHtml(this._getNickname(person.id, person.displayName).slice(0, 1).toUpperCase())}</span>`;
+},
+
+// ── Tab, scroll and search stay put from one role to the next, until the page
+// reloads, so the same permission can be changed on many roles without finding
+// it again ──
+_rmShownTab() { return document.querySelector('#rm-main .rm-tabs .is-on')?.dataset.v || 'perms'; },
+_rmKeepPlace() {
+  const main = document.getElementById('rm-main'), top = main.scrollTop;
+  if (!main.clientHeight) return;
+  // Notes make rows taller on some roles, so remember the permission being
+  // read and not only the distance.
+  const edge = main.getBoundingClientRect().top, pinned = main.querySelector('.rm-pinned')?.getBoundingClientRect().bottom;
+  const row = top ? [...main.querySelectorAll('[data-perm]')].find(el => el.getBoundingClientRect().top >= pinned) : null;
+  this._rm.view.places[this._rmShownTab()] = { top, perm: row?.dataset.perm, y: row ? row.getBoundingClientRect().top - edge : 0 };
+},
+_rmToPlace() {
+  const main = document.getElementById('rm-main'), place = this._rm.view.places[this._rmShownTab()];
+  const row = place?.perm && main.querySelector(`[data-perm="${place.perm}"]`);
+  main.scrollTop = row ? main.scrollTop + row.getBoundingClientRect().top - main.getBoundingClientRect().top - place.y : place?.top || 0;
 },
 
 // ── Section buttons: jump to a group, and follow the group being read ──
@@ -117,6 +138,7 @@ _rmJump(key) {
   main.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 },
 _rmSpy() {
+  this._rmKeepPlace();
   const main = document.getElementById('rm-main'), nav = main.querySelector('.rm-jump');
   if (!nav) return;
   const groups = [...main.querySelectorAll('[data-group]')], line = main.getBoundingClientRect().top + main.querySelector('.rm-pinned').offsetHeight + 32;
@@ -142,7 +164,7 @@ _rmDo(what, v, el) {
   if (what === 'add-override') { this._rmChoosePerson(el, id => this._rmCanOverride(id) && !st.overrides[id], id => { st.overrides[id] = {}; this._rmPick(`user:${id}`); }); return; }
   if (what === 'add-member') { this._rmChoosePerson(el, id => this._rmOutranks(id) && !role.members.includes(id), id => { role.members.push(id); }); return; }
   if (what === 'pick') this._rmPick(v);
-  if (what === 'tab') { rm.tab = v; rm.find = ''; document.getElementById('rm-main').scrollTop = 0; }
+  if (what === 'tab') { rm.view.tab = v; rm.moved = true; }
   if (what === 'perm') role.perms = role.perms.includes(v) ? role.perms.filter(p => p !== v) : [...role.perms, v];
   if (what === 'flag') { role[v] = !role[v]; }
   if (what === 'gradient') { role.color2 = role.color2 ? null : '#ffd166'; if (!role.color2) role.shimmer = false; }
@@ -157,32 +179,30 @@ _rmDo(what, v, el) {
   if (what === 'copy-role') {
     const from = st.roles.find(r => String(r.id) === v), { id, ...rest } = from;
     // Only what they could give themselves, and never the people who hold it.
-    this._rmAdd({ ...rest, level: 0, members: [], channel: false, perms: from.perms.filter(p => this._hasGlobalPerm(p)),
+    this._rmAdd({ ...rest, level: 0, members: [], perms: from.perms.filter(p => this._hasGlobalPerm(p)),
       maxUploadMb: this.user.isAdmin ? from.maxUploadMb : null, name: t('settings.admin.roles_copy_name', { name: from.name }).slice(0, 30) }, from);
   }
   if (what === 'delete-role') {
     const gone = st.roles.find(r => String(r.id) === v);
     st.roles = st.roles.filter(r => r !== gone);
     if (st.auto === gone.id) st.auto = null;
-    if (!this._rmRole() && !this._rmPerson()) this._rmPick(`role:${st.roles[0]?.id}`);
+    if (!this._rmRole() && !this._rmPerson()) this._rmPick(`role:${(st.roles[0] || st.everyone).id}`);
   }
   if (what === 'delete-override') {
     // Only what they could set themselves goes, as on the server.
     for (const perm of Object.keys(st.overrides[person.id])) if (this._hasGlobalPerm(perm)) delete st.overrides[person.id][perm];
-    if (!Object.keys(st.overrides[person.id]).length) { delete st.overrides[person.id]; this._rmPick(`role:${st.roles[0]?.id}`); }
+    if (!Object.keys(st.overrides[person.id]).length) { delete st.overrides[person.id]; this._rmPick(`role:${(st.roles[0] || st.everyone).id}`); }
   }
   if (what === 'drop-member') role.members = role.members.filter(id => String(id) !== v);
   if (what === 'discard') {
     rm.state = copy(rm.saved);
-    if (!this._rmRole() && !this._rmPerson()) this._rmPick(`role:${rm.state.roles[0]?.id}`);
+    if (!this._rmRole() && !this._rmPerson()) this._rmPick(`role:${(rm.state.roles[0] || rm.state.everyone).id}`);
   }
   this._rmRender();
 },
 
 _rmPick(pick) {
-  Object.assign(this._rm, { pick, find: '', jump: null, tab: 'perms' });
-  if (this._rmRole()?.group) this._rm.tab = 'members';
-  document.getElementById('rm-main').scrollTop = 0;
+  Object.assign(this._rm, { pick, jump: null, moved: true });
 },
 
 // A new role goes to the bottom, above only the role everyone gets, or right
@@ -193,11 +213,13 @@ _rmAdd(fields, after = null) {
   const at = role.group ? st.roles.length : after && !after.group ? st.roles.indexOf(after) + 1 : auto >= 0 ? auto : ranks;
   st.roles.splice(at, 0, role);
   this._rmPick(`role:${role.id}`);
+  // A new one starts at the top, where its name is.
+  this._rm.view = freshView();
 },
 
 _rmInput(el) {
   const role = this._rmRole();
-  if (el.id === 'rm-find') { this._rm.find = el.value; this._rmRenderMain(); return; }
+  if (el.id === 'rm-find') { this._rm.view.find[this._rmShownTab()] = el.value; this._rmRenderMain(); return; }
   if (!role) return;
   if (el.id === 'rm-name') role.name = el.value.slice(0, 30);
   else if (el.id === 'rm-color') role.color = el.value;
@@ -320,12 +342,12 @@ _rmRender() { this._rmRenderSide(); this._rmRenderMain(); this._rmRenderSave(); 
 _rmRenderSide() {
   const rm = this._rm, esc = (s) => this._escapeHtml(String(s)), side = document.getElementById('rm-side'), top = side.scrollTop;
   const row = (r) => {
-    const can = this._rmCanEditRole(r), drag = can && !r.group;
+    const can = this._rmCanEditRole(r), drag = can && !r.group && !r.everyone;
     const mark = drag ? `<button type="button" class="rm-grip" aria-label="${esc(t('roles_window.move_role', { name: this._rmRoleName(r) }))}">⠿</button>`
       : `<span class="rm-grip is-off"${can ? '' : ` title="${esc(t('roles_window.above_you'))}"`}>${can ? '' : '🔒'}</span>`;
     return `<div class="rm-row${rm.pick === `role:${r.id}` ? ' is-on' : ''}" data-role="${r.id}"${drag ? ' data-drag' : ''}>${mark}
       <button type="button" class="rm-pick" data-do="pick" data-v="role:${r.id}"><span class="rm-dot" style="background:${this._roleFill(this._rmLook(r), '#aaa')}"></span>
-      <span class="rm-label">${esc(this._rmRoleName(r))}</span>${rm.state.auto === r.id ? `<span title="${esc(t('settings.admin.role_form.auto_assign'))}">⚡</span>` : ''}<span class="rm-count">${r.channel ? '' : r.members.length}</span></button></div>`;
+      <span class="rm-label">${esc(this._rmRoleName(r))}</span>${rm.state.auto === r.id ? `<span title="${esc(t('settings.admin.role_form.auto_assign'))}">⚡</span>` : ''}<span class="rm-count">${r.everyone ? '' : r.members.length}</span></button></div>`;
   };
   const people = Object.keys(rm.state.overrides).map(id => rm.people.get(Number(id))).filter(Boolean).sort((a, b) => this._rmName(a.id).localeCompare(this._rmName(b.id)));
   const overs = people.map(p => `<div class="rm-row${rm.pick === `user:${p.id}` ? ' is-on' : ''}">
@@ -338,6 +360,7 @@ _rmRenderSide() {
     <div class="rm-head"><span>${t('roles_window.title')}</span>${plus('add-role', 'roles_window.add_role')}</div>
     <p class="rm-hint">${t('roles_window.order_hint')}</p>
     <div>${rm.state.roles.filter(r => !r.group).map(row).join('')}</div>
+    <div>${row(rm.state.everyone)}</div>
     ${groups.length || add ? `<div class="rm-head rm-head-2"><span>${t('roles_window.groups')}</span>${plus('add-group', 'roles_window.add_group')}</div>
     <p class="rm-hint">${t('roles_window.groups_hint')}</p><div>${groups.map(row).join('')}</div>` : ''}
     <div class="rm-head rm-head-2"><span>${t('roles_window.overrides')}</span></div>
@@ -353,6 +376,7 @@ _rmRenderMain() {
   const caret = ['rm-find', 'rm-name'].includes(a?.id) ? a.selectionStart : null;
   main.innerHTML = this._rmRole() ? this._rmRoleHtml() : this._rmPerson() ? this._rmOverrideHtml() : '';
   main.scrollTop = top;
+  if (this._rm.moved) { this._rm.moved = false; this._rmToPlace(); }
   const sample = document.getElementById('rm-sample');
   if (sample) this._applyRoleName(sample, this._rmLook(this._rmRole()), this._rmRoleName(this._rmRole()));
   this._rmSpy();
@@ -360,23 +384,26 @@ _rmRenderMain() {
   if (back) { back.focus({ preventScroll: true }); if (caret !== null) back.setSelectionRange(caret, caret); }
 },
 
-_rmFindHtml(label) {
-  return `<input type="search" id="rm-find" class="settings-text-input rm-find" placeholder="${this._escapeHtml(label)}" aria-label="${this._escapeHtml(label)}" value="${this._escapeHtml(this._rm.find)}">`;
+_rmFindHtml(tab, label) {
+  return `<input type="search" id="rm-find" class="settings-text-input rm-find" placeholder="${this._escapeHtml(label)}" aria-label="${this._escapeHtml(label)}" value="${this._escapeHtml(this._rm.view.find[tab] || '')}">`;
 },
 
 _rmPermList(row) {
-  const esc = (s) => this._escapeHtml(String(s)), q = this._rm.find.trim().toLowerCase(), shown = [];
+  const esc = (s) => this._escapeHtml(String(s)), q = (this._rm.view.find.perms || '').trim().toLowerCase(), shown = [];
   const html = PERM_GROUPS.map(({ key, perms }) => {
     const rows = perms.filter(p => !q || `${permName(p)} ${permHint(p)}`.toLowerCase().includes(q)).map(p => {
       const { control, note, off } = row(p);
-      return `<div class="rm-perm${off ? ' is-off' : ''}"><div class="rm-perm-text"><b>${esc(permName(p))}</b><span>${esc(permHint(p))}</span>${note ? `<em>${esc(note)}</em>` : ''}</div>${control}</div>`;
+      return `<div class="rm-perm${off ? ' is-off' : ''}" data-perm="${p}"><div class="rm-perm-text"><b>${esc(permName(p))}</b><span>${esc(permHint(p))}</span>${note ? `<em>${esc(note)}</em>` : ''}</div>${control}</div>`;
     }).join('');
     if (rows) shown.push(key);
     return rows && `<h4 class="rm-group" data-group="${key}">${t(`roles_window.sections.${key}`)}</h4>${rows}`;
   }).join('');
   const jump = shown.map(key => `<button type="button" data-do="jump" data-v="${key}">${t(`roles_window.sections.${key}`)}</button>`).join('');
-  return `<div class="rm-pinned">${this._rmFindHtml(t('roles_window.search_permissions'))}${jump && `<nav class="rm-jump" aria-label="${esc(t('roles_window.sections_label'))}">${jump}</nav>`}</div>${html || `<p class="rm-hint">${t('roles_window.no_permission')}</p>`}`;
+  return `<div class="rm-pinned">${this._rmFindHtml('perms', t('roles_window.search_permissions'))}${jump && `<nav class="rm-jump" aria-label="${esc(t('roles_window.sections_label'))}">${jump}</nav>`}</div>${html || `<p class="rm-hint">${t('roles_window.no_permission')}</p>`}`;
 },
+
+// Why a permission is on or off whatever is picked for it.
+_rmLockText(lock) { return t(`roles_window.locked_${lock.on ? 'on' : 'off'}`, { permission: permName(lock.by) }); },
 
 _rmSwitch(what, value, on, label, disabled) {
   return `<button type="button" role="switch" class="rm-switch" aria-checked="${!!on}" aria-label="${this._escapeHtml(label)}" data-do="${what}" data-v="${value}"${disabled ? ' disabled' : ''}></button>`;
@@ -385,38 +412,39 @@ _rmSwitch(what, value, on, label, disabled) {
 _rmRoleHtml() {
   const rm = this._rm, r = this._rmRole(), esc = (s) => this._escapeHtml(String(s)), can = this._rmCanEditRole(r), dis = can ? '' : 'disabled';
   const admin = r.perms.includes('administrator'), auto = rm.state.auto === r.id;
-  let html = `<div class="rm-title">
+  let html = r.everyone ? `<div class="rm-title"><div class="rm-who"><b>${esc(this._rmRoleName(r))}</b><span>${t('roles_window.everyone_hint')}</span></div></div>` : `<div class="rm-title">
       <input type="color" id="rm-color" value="${this._safeColor(r.color, '#aaaaaa')}" aria-label="${esc(t('settings.admin.role_form.color'))}" ${dis}>
       <input type="text" id="rm-name" class="settings-text-input" value="${esc(r.name)}" maxlength="30" aria-label="${esc(t('settings.admin.role_form.name'))}" ${dis}>
       ${r.id < 0 && !r.group ? `<select id="rm-template" class="rm-select" aria-label="${esc(t('roles_window.start_from'))}"><option value="">${t('roles_window.start_from')}</option>${ROLE_TEMPLATES.map(x => `<option value="${x.key}">${esc(t(`settings.admin.role_templates.${x.key}`))}</option>`).join('')}</select>` : ''}
     </div>`;
-  if (can) {
+  if (can && !r.everyone) {
     const why = admin ? t('roles_window.auto_not_administrator') : '';
-    html += `<div class="rm-role-bar">${r.channel ? '<span></span>' : `<label title="${esc(why)}"><input type="checkbox" data-do="auto" data-v="" ${auto ? 'checked' : ''} ${admin && !auto ? 'disabled' : ''}> ${t('roles_window.auto')}</label>`}
+    html += `<div class="rm-role-bar"><label title="${esc(why)}"><input type="checkbox" data-do="auto" data-v="" ${auto ? 'checked' : ''} ${admin && !auto ? 'disabled' : ''}> ${t('roles_window.auto')}</label>
       <button type="button" class="btn-sm btn-danger-fill" data-do="delete-role" data-v="${r.id}">${t(r.group ? 'roles_window.delete_group' : 'roles_window.delete_role')}</button></div>`;
-  } else html += `<p class="rm-note">🔒 ${t('roles_window.role_locked')}</p>`;
-  if (r.channel) html += `<p class="rm-note">${t('roles_window.channel_role_note')}</p>`;
-  const tabs = [...(r.group ? [] : [['perms', t('settings.admin.role_form.permissions')]]), ...(r.channel ? [] : [['members', `${t('settings.admin.role_form.members')} (${r.members.length})`]]), ['options', t('roles_window.options')]];
-  const tab = tabs.some(([key]) => key === rm.tab) ? rm.tab : tabs[0][0];
-  html += `<div class="rm-tabs">${tabs.map(([key, label]) => `<button type="button" class="${tab === key ? 'is-on' : ''}" aria-pressed="${tab === key}" data-do="tab" data-v="${key}">${esc(label)}</button>`).join('')}</div>`;
-  if (tab === 'members') return html + this._rmMembersHtml(r, can);
-  if (tab === 'options') return html + this._rmOptionsHtml(r, can);
+  } else if (!can) html += `<p class="rm-note">🔒 ${t('roles_window.role_locked')}</p>`;
+  const tabs = [...(r.group ? [] : [['perms', t('settings.admin.role_form.permissions')]]), ['members', `${t('settings.admin.role_form.members')} (${r.members.length})`], ['options', t('roles_window.options')]];
+  const tab = tabs.some(([key]) => key === rm.view.tab) ? rm.view.tab : tabs[0][0];
+  if (!r.everyone) html += `<div class="rm-tabs">${tabs.map(([key, label]) => `<button type="button" class="${tab === key ? 'is-on' : ''}" aria-pressed="${tab === key}" data-do="tab" data-v="${key}">${esc(label)}</button>`).join('')}</div>`;
+  if (tab === 'members' && !r.everyone) return html + this._rmMembersHtml(r, can);
+  if (tab === 'options' && !r.everyone) return html + this._rmOptionsHtml(r, can);
   return html + this._rmPermList((perm) => {
     const top = perm === 'administrator', under = admin && !top, hold = this._hasGlobalPerm(perm);
-    const never = top && !admin && (auto || r.channel), off = under || !can || !hold || never;
-    const note = under ? t('roles_window.in_administrator') : can && !hold ? `🔒 ${t('roles_window.not_yours')}`
-      : can && never ? t(auto ? 'roles_window.administrator_not_auto' : 'roles_window.administrator_not_channel') : '';
-    return { off, note, control: this._rmSwitch('perm', perm, under || r.perms.includes(perm), permName(perm), off) };
+    // What Everyone has comes to this role's people too.
+    const lock = under ? null : lockOf(perm, p => r.perms.includes(p) || (p !== 'administrator' && rm.state.everyone.perms.includes(p)));
+    const never = top && !admin && (auto || r.everyone), off = under || !can || !hold || never || !!lock;
+    const note = under ? t('roles_window.in_administrator') : lock ? this._rmLockText(lock) : can && !hold ? `🔒 ${t('roles_window.not_yours')}`
+      : can && never ? t(`roles_window.administrator_not_${r.everyone ? 'everyone' : 'auto'}`) : '';
+    return { off, note, control: this._rmSwitch('perm', perm, under || (lock ? lock.on : r.perms.includes(perm)), permName(perm), off) };
   });
 },
 
 _rmMembersHtml(r, can) {
-  const esc = (s) => this._escapeHtml(String(s)), q = this._rm.find.trim().toLowerCase();
+  const esc = (s) => this._escapeHtml(String(s)), q = (this._rm.view.find.members || '').trim().toLowerCase();
   const remove = can && (this.user.isOwner || this._hasGlobalPerm('promote_user'));
   const people = r.members.map(id => this._rm.people.get(id)).filter(Boolean), found = people.filter(p => this._rmMatches(p, q));
   const rows = found.slice(0, SHOWN_MEMBERS).map(p => `<div class="rm-perm">${this._rmFace(p)}<div class="rm-perm-text"><b>${esc(this._rmName(p.id))}</b></div>
       ${remove && this._rmOutranks(p.id) ? `<button type="button" class="btn-sm" data-do="drop-member" data-v="${p.id}">${t('settings.admin.roles_remove')}</button>` : `<span title="${esc(t('roles_window.above_you'))}">🔒</span>`}</div>`).join('');
-  return `<div class="rm-pinned">${this._rmFindHtml(t('modals.role_management.search_members'))}
+  return `<div class="rm-pinned">${this._rmFindHtml('members', t('modals.role_management.search_members'))}
       ${this._rmCanGive(r) ? `<button type="button" class="rm-add" data-do="add-member" data-v="">+ ${t('roles_window.add_member')}</button>` : ''}</div>
     ${rows || `<p class="rm-hint">${t(people.length ? 'settings.admin.roles_no_members_found' : 'roles_window.no_members')}</p>`}${this._rmMoreHtml(found.length)}`;
 },
@@ -448,12 +476,14 @@ _rmOverrideHtml() {
     ${this._rmPermList((perm) => {
       const top = perm === 'administrator', hold = this._hasGlobalPerm(perm);
       const forced = !top && !noAdmin && (own || (head && set.administrator !== false));
-      const from = roles.find(r => r.perms.includes(perm)), off = !can || !hold || forced || (top && noAdmin);
-      const mine = set[perm] === undefined ? 'neutral' : set[perm] ? 'allow' : 'deny';
+      const sources = [...roles, ...(p.isGuest ? [] : [this._rm.state.everyone])], from = sources.find(r => r.perms.includes(perm));
+      const lock = forced || top ? null : lockOf(perm, x => x !== 'administrator' && (set[x] ?? sources.some(r => r.perms.includes(x))));
+      const off = !can || !hold || forced || (top && noAdmin) || !!lock;
+      const mine = lock ? (lock.on ? 'allow' : 'deny') : set[perm] === undefined ? 'neutral' : set[perm] ? 'allow' : 'deny';
       const btn = (value, sign, label) => `<button type="button" class="rm-${value}${mine === value ? ' is-on' : ''}" aria-pressed="${mine === value}" aria-label="${esc(label)}" title="${esc(label)}" data-do="set" data-v="${perm}:${value}" ${off ? 'disabled' : ''}>${sign}</button>`;
       let note = top && noAdmin ? t('roles_window.administrator_not_bot')
         : forced ? (own ? t('roles_window.yes_own_administrator') : t('roles_window.yes_administrator', { role: this._rmRoleName(head) }))
-          : mine === 'allow' ? t('roles_window.allowed_person') : mine === 'deny' ? t('roles_window.denied_person')
+          : lock ? this._rmLockText(lock) : mine === 'allow' ? t('roles_window.allowed_person') : mine === 'deny' ? t('roles_window.denied_person')
             : from ? t('roles_window.yes_from', { role: this._rmRoleName(from) }) : t('roles_window.no_role_has_it');
       if (can && !hold) note += ` 🔒 ${t('roles_window.not_yours')}`;
       return { note, off, control: `<div class="rm-tri" role="group" aria-label="${esc(permName(perm))}">${btn('deny', '✕', t('roles_window.deny'))}${btn('neutral', '/', t('roles_window.neutral'))}${btn('allow', '✓', t('roles_window.allow'))}</div>` };
@@ -533,9 +563,10 @@ async _rmSend(ask) {
   }
   for (const c of todo) {
     if (c.type === 'field') edit(c.role.id)[c.field] = look(c.role)[c.field];
-    if (c.type === 'perm') edit(c.role.id).permissions = c.role.perms;
+    if (c.type === 'perm' && !c.role.everyone) edit(c.role.id).permissions = c.role.perms;
   }
   for (const payload of edits.values()) await ask('update-role', payload);
+  if (todo.some(c => c.type === 'perm' && c.role.everyone)) await ask('set-everyone-permissions', { permissions: st.everyone.perms });
   for (const c of todo) if (c.type === 'delete') await ask('delete-role', { roleId: c.role.id });
   if (todo.some(c => c.type === 'order') || fresh.some(r => !r.group)) await ask('set-role-order', { roleIds: st.roles.filter(r => !r.group).map(r => r.id) });
   for (const c of todo) {
